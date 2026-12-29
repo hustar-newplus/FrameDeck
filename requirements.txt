@@ -1,0 +1,8 @@
+# FrameDeck（画格）运行依赖（Python 3.10+，开发环境 3.12）
+PySide6-Essentials>=6.6
+requests>=2.28
+Pillow>=9.5
+websocket-client>=1.6
+
+# 只有自己重新打包 exe 时才需要：
+# pyinstaller>=6.0
