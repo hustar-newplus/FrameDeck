@@ -21,6 +21,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..tasks import (
+    SIZE_MAX,
+    SIZE_MIN,
+    SIZE_STEP,
     STATUS_CANCELED,
     STATUS_DONE,
     STATUS_FAILED,
@@ -40,6 +43,7 @@ NEG_PLACEHOLDER = {
     "custom": "自定义负面（只用于本卡）",
 }
 SEED_MODES = [("random", "随机"), ("fixed", "固定")]
+SIZE_MODES = [("template", "跟随模板"), ("custom", "自定义")]
 MAX_THUMBS = 8
 
 
@@ -56,6 +60,7 @@ class CardWidget(QFrame):
         self._loading = False
         self._editable = True
         self._thumb_paths: tuple[str, ...] = ()
+        self._template_size: tuple[int, int] | None = None
         self.setObjectName("card")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._build()
@@ -187,6 +192,47 @@ class CardWidget(QFrame):
         par.addStretch(1)
         root.addLayout(par)
 
+        # --- 尺寸（默认跟随当前模板；选「自定义」只改这一张卡，同一批里可混用不同分辨率）
+        szr = QHBoxLayout()
+        szr.setSpacing(6)
+        lbl_size = QLabel("尺寸")
+        lbl_size.setObjectName("muted")
+        self.size_combo = QComboBox()
+        self.size_combo.setFixedWidth(96)
+        for _, label in SIZE_MODES:
+            self.size_combo.addItem(label)
+        self.size_combo.setCurrentIndex(1 if card.size_mode == "custom" else 0)
+        self.size_combo.setToolTip("这张卡的输出宽高：默认跟随当前模板；选「自定义」只改这一张卡")
+        self.size_combo.currentIndexChanged.connect(self._on_size_mode)
+        self.size_w = QSpinBox()
+        self.size_w.setRange(SIZE_MIN, SIZE_MAX)
+        self.size_w.setSingleStep(SIZE_STEP)
+        self.size_w.setKeyboardTracking(False)
+        self.size_w.setFixedWidth(86)
+        self.size_w.setAlignment(Qt.AlignRight)
+        self.size_w.setToolTip("宽（像素）· 8 的倍数 · 64–8192")
+        self.size_w.valueChanged.connect(self._on_size_value)
+        lbl_times = QLabel("×")
+        lbl_times.setObjectName("muted")
+        self.size_h = QSpinBox()
+        self.size_h.setRange(SIZE_MIN, SIZE_MAX)
+        self.size_h.setSingleStep(SIZE_STEP)
+        self.size_h.setKeyboardTracking(False)
+        self.size_h.setFixedWidth(86)
+        self.size_h.setAlignment(Qt.AlignRight)
+        self.size_h.setToolTip("高（像素）· 8 的倍数 · 64–8192")
+        self.size_h.valueChanged.connect(self._on_size_value)
+        self.size_note = QLabel("")
+        self.size_note.setObjectName("faint")
+        szr.addWidget(lbl_size)
+        szr.addWidget(self.size_combo)
+        szr.addWidget(self.size_w)
+        szr.addWidget(lbl_times)
+        szr.addWidget(self.size_h)
+        szr.addWidget(self.size_note)
+        szr.addStretch(1)
+        root.addLayout(szr)
+
         # --- 进度 + 信息
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -211,6 +257,7 @@ class CardWidget(QFrame):
         root.addWidget(self.out_row)
 
         self._apply_neg_state()
+        self._apply_size_state()
 
     # ------------------------------------------------------------------ helpers
     def _copy_prompt(self) -> None:
@@ -249,6 +296,51 @@ class CardWidget(QFrame):
         mode = self.card.neg_mode
         self.neg_edit.setPlaceholderText(NEG_PLACEHOLDER.get(mode, ""))
         self.neg_edit.setEnabled(self._editable and mode != "none")
+
+    @staticmethod
+    def _snap(v) -> int:
+        try:
+            n = int(v)
+        except Exception:
+            n = 1024
+        n = max(SIZE_MIN, min(SIZE_MAX, n))
+        return max(SIZE_MIN, (n // SIZE_STEP) * SIZE_STEP)
+
+    def set_template_size(self, width, height) -> None:
+        """主窗口在模板变化时调用：告诉卡片当前模板的尺寸（「跟随模板」时显示的就是它）。"""
+        try:
+            w, h = int(width or 0), int(height or 0)
+        except Exception:
+            w, h = 0, 0
+        self._template_size = (w, h) if w > 0 and h > 0 else None
+        self._apply_size_state()
+
+    def _apply_size_state(self) -> None:
+        custom = self.card.size_mode == "custom"
+        tpl = self._template_size
+        prev = self._loading
+        self._loading = True
+        try:
+            self.size_combo.setCurrentIndex(1 if custom else 0)
+            if custom:
+                w = int(self.card.width or (tpl[0] if tpl else 1024))
+                h = int(self.card.height or (tpl[1] if tpl else 1024))
+                self.size_w.setValue(self._snap(w))
+                self.size_h.setValue(self._snap(h))
+            elif tpl:
+                self.size_w.setValue(self._snap(tpl[0]))
+                self.size_h.setValue(self._snap(tpl[1]))
+        finally:
+            self._loading = prev
+        self.size_combo.setEnabled(self._editable)
+        self.size_w.setEnabled(self._editable and custom)
+        self.size_h.setEnabled(self._editable and custom)
+        if custom:
+            self.size_note.setText("只改这张卡")
+            self.size_combo.setToolTip("自定义：提交时把模板里 latent 节点（带 width / height / batch_size）的宽高改成这里的值")
+        else:
+            self.size_note.setText("（用当前模板的尺寸）" if tpl else "（有模板后显示模板尺寸）")
+            self.size_combo.setToolTip("跟随当前模板的宽高；选「自定义」可以只改这一张卡")
 
     # ------------------------------------------------------------------ handlers
     def _on_prompt(self) -> None:
@@ -296,6 +388,23 @@ class CardWidget(QFrame):
             self.card.seed = 0
         self.changed.emit()
 
+    def _on_size_mode(self, index: int) -> None:
+        if self._loading:
+            return
+        self.card.size_mode = "custom" if index == 1 else "template"
+        if self.card.size_mode == "custom" and (not self.card.width or not self.card.height):
+            w, h = self._template_size or (self.size_w.value(), self.size_h.value())
+            self.card.width, self.card.height = int(w), int(h)
+        self._apply_size_state()
+        self.changed.emit()
+
+    def _on_size_value(self, _value: int = 0) -> None:
+        if self._loading or self.card.size_mode != "custom":
+            return
+        self.card.width = int(self.size_w.value())
+        self.card.height = int(self.size_h.value())
+        self.changed.emit()
+
     # ------------------------------------------------------------------ state
     def set_editable(self, editable: bool) -> None:
         self._editable = bool(editable)
@@ -308,6 +417,7 @@ class CardWidget(QFrame):
         self.btn_dup.setEnabled(editable)
         self.btn_del.setEnabled(editable)
         self._apply_neg_state()
+        self._apply_size_state()
 
     def set_index(self, index: int) -> None:
         self.index = index
@@ -329,6 +439,7 @@ class CardWidget(QFrame):
             want_mode = 1 if card.seed_mode == "fixed" else 0
             if self.seed_combo.currentIndex() != want_mode:
                 self.seed_combo.setCurrentIndex(want_mode)
+            self._apply_size_state()
             want_seed = "" if card.seed_mode != "fixed" or not card.seed else str(int(card.seed))
             if self.seed_edit.text() != want_seed and not self.seed_edit.hasFocus():
                 self.seed_edit.setText(want_seed)

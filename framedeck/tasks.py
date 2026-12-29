@@ -32,7 +32,13 @@ STATUS_LABEL = {
     STATUS_CANCELED: "已取消",
 }
 
-DRAFT_FIELDS = ("id", "mode", "prompt", "negative", "neg_mode", "input_image", "count", "seed_mode", "seed", "extract_note")
+DRAFT_FIELDS = ("id", "mode", "prompt", "negative", "neg_mode", "input_image", "count", "seed_mode", "seed", "extract_note",
+                "size_mode", "width", "height")
+
+# 每张卡自定义尺寸时的范围与步进（ComfyUI 的 latent 要求宽高是 8 的倍数）
+SIZE_MIN = 64
+SIZE_MAX = 8192
+SIZE_STEP = 8
 
 
 @dataclass
@@ -46,6 +52,9 @@ class Card:
     count: int = 1
     seed_mode: str = "random"      # random | fixed
     seed: int = 0
+    size_mode: str = "template"    # template 跟随当前模板 | custom 自定义宽高（只改这一张卡）
+    width: int = 0                 # 仅 size_mode == "custom" 时有效
+    height: int = 0
     extract_note: str = ""         # 导入的图片没读到元数据时，卡片上要显示的说明
     # ---- 运行时 ----
     status: str = STATUS_PENDING
@@ -73,6 +82,13 @@ class Card:
             card.count = max(1, min(99, int(card.count)))
         except Exception:
             card.count = 1
+        if card.size_mode not in ("template", "custom"):
+            card.size_mode = "template"
+        try:
+            card.width = max(0, min(SIZE_MAX, int(card.width or 0)))
+            card.height = max(0, min(SIZE_MAX, int(card.height or 0)))
+        except Exception:
+            card.width, card.height = 0, 0
         return card
 
     def reset_runtime(self):
@@ -90,12 +106,22 @@ class Card:
 
 
 def build_card_prompt(template: dict, info: wf.WorkflowInfo, positive: str, negative: str, seed: int,
-                      filename_prefix: str) -> dict:
-    """从模板复制一份 API 工作流，填入提示词/种子/输出前缀，并强制单张（batch_size=1）。"""
+                      filename_prefix: str, width: int | None = None, height: int | None = None) -> dict:
+    """从模板复制一份 API 工作流，填入提示词/种子/输出前缀，并强制单张（batch_size=1）。
+
+    width / height 都给了的时候，把模板里所有「带 width、height、batch_size 三个数值输入的节点」
+    （EmptyLatentImage、EmptySD3LatentImage 之类）的宽高改掉——这就是单张卡的「自定义尺寸」。
+    其余节点（二次采样 / 放大等）保持模板原样。"""
     api = copy.deepcopy(template)
     wf.set_prompt(api, info, "positive", positive)
     wf.set_prompt(api, info, "negative", negative)
     wf.set_seed(api, info, int(seed))
+    ov = None
+    if width and height:
+        try:
+            ov = (snap_size(width), snap_size(height))
+        except Exception:
+            ov = None
     for node in api.values():
         if not isinstance(node, dict):
             continue
@@ -103,9 +129,38 @@ def build_card_prompt(template: dict, info: wf.WorkflowInfo, positive: str, nega
         inputs = node.setdefault("inputs", {})
         if ct.startswith("SaveImage"):
             inputs["filename_prefix"] = filename_prefix
-        if isinstance(inputs.get("batch_size"), int) and not isinstance(inputs.get("batch_size"), bool) and "width" in inputs:
+        if _is_num(inputs.get("batch_size")) and _is_num(inputs.get("width")) and _is_num(inputs.get("height")):
             inputs["batch_size"] = 1
+            if ov is not None:
+                inputs["width"], inputs["height"] = int(ov[0]), int(ov[1])
     return api
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def snap_size(value, default: int = 1024) -> int:
+    """把宽/高夹进 64..8192，并取整到 8 的倍数（向下取，不会超出上限）。"""
+    try:
+        n = int(round(float(value)))
+    except Exception:
+        n = int(default)
+    n = max(SIZE_MIN, min(SIZE_MAX, n))
+    return max(SIZE_MIN, (n // SIZE_STEP) * SIZE_STEP)
+
+
+def card_custom_size(card) -> tuple[int, int] | None:
+    """这张卡自定义的 (宽, 高)；「跟随模板」或数值无效时返回 None。"""
+    if getattr(card, "size_mode", "template") != "custom":
+        return None
+    try:
+        w, h = int(card.width), int(card.height)
+    except Exception:
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    return snap_size(w), snap_size(h)
 
 
 def _is_cancel_err(status: dict) -> bool:
@@ -253,7 +308,9 @@ class BatchEngine:
                 for k, seed in enumerate(seeds):
                     prefix = f"FrameDeck/{run_id}/{no:02d}-{k + 1:02d}"
                     try:
-                        api = build_card_prompt(template, info, use_pos, neg_en or "", seed, prefix)
+                        csz = card_custom_size(card)
+                        api = build_card_prompt(template, info, use_pos, neg_en or "", seed, prefix,
+                                                width=csz[0] if csz else None, height=csz[1] if csz else None)
                         pid = self.client.queue_prompt(api, extra_data={"client_id": "framedeck"})
                     except Exception as e:
                         card.status = STATUS_FAILED

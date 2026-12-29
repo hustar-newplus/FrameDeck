@@ -97,7 +97,11 @@ def _summary_text(api: dict, info: wf.WorkflowInfo) -> str:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("画格 FrameDeck · 出图任务台")
+        self._slot = config.get_slot()
+        if self._slot > 1:
+            self.setWindowTitle(f"{config.APP_TITLE} {config.APP_NAME} · 副窗口 {self._slot} · 出图任务台")
+        else:
+            self.setWindowTitle(f"{config.APP_TITLE} {config.APP_NAME} · 出图任务台")
         self.resize(1360, 860)
         self.setMinimumSize(1120, 700)
 
@@ -183,6 +187,19 @@ class MainWindow(QMainWindow):
         head.addWidget(logo)
         head.addWidget(title)
         head.addWidget(sub)
+        if self._slot > 1:
+            self.slot_chip = QLabel(f"副窗口 {self._slot}")
+            self.slot_chip.setObjectName("chip")
+            self.slot_chip.setProperty("accent", "1")
+            self.slot_chip.setToolTip(
+                f"这是副窗口 {self._slot}：任务台、工作流模板、草稿和进度都是独立的（设置沿用主窗口的，草稿存在 "
+                f"drafts_{self._slot}.json 里；打开时是空任务台）。\n"
+                "两个窗口可以各选各的工作流、各点各的开始；ComfyUI 只有一个队列，会先跑完先点的那批，再跑下一批。"
+            )
+            head.addSpacing(6)
+            head.addWidget(self.slot_chip)
+        else:
+            self.slot_chip = None
         head.addSpacing(14)
         self.dot = QLabel()
         self.dot.setObjectName("connDot")
@@ -193,6 +210,13 @@ class MainWindow(QMainWindow):
         head.addWidget(self.lbl_conn)
         head.addStretch(1)
 
+        self.btn_new_window = QPushButton("＋ 新窗口")
+        self.btn_new_window.setToolTip(
+            "再开一个独立的副窗口：有它自己的任务台、工作流模板、草稿和进度，\n"
+            "可以同时选另一条工作流，把另一批任务排进 ComfyUI 队列。"
+        )
+        self.btn_new_window.clicked.connect(self._on_new_window)
+        head.addWidget(self.btn_new_window)
         self.btn_launch = QToolButton()
         self.btn_launch.setText("启动 ComfyUI")
         self._launch_menu = QMenu(self.btn_launch)
@@ -873,6 +897,9 @@ class MainWindow(QMainWindow):
     def _add_card(self, card: Card) -> None:
         self.cards.append(card)
         w = CardWidget(card, len(self.cards))
+        ts = self._card_template_size()
+        if ts:
+            w.set_template_size(*ts)
         w.changed.connect(self._on_card_changed)
         w.delete_requested.connect(self._delete_card)
         w.duplicate_requested.connect(self._duplicate_card)
@@ -1146,7 +1173,19 @@ class MainWindow(QMainWindow):
         self.lbl_template.setToolTip("\n".join(tips))
         self.btn_view_wf.setEnabled(bool(self.template))
         self.btn_reset_wf.setEnabled(not self.template_is_builtin)
+        # 模板（尺寸）变了 → 每张卡「跟随模板」时显示的数字跟着变
+        ts = self._card_template_size()
+        for w in self.card_widgets.values():
+            w.set_template_size(*(ts or (0, 0)))
         self._update_start_btn()
+
+    def _card_template_size(self) -> tuple[int, int] | None:
+        info = self.template_info
+        w = getattr(info, "width", None) if info is not None else None
+        h = getattr(info, "height", None) if info is not None else None
+        if w and h:
+            return int(w), int(h)
+        return None
 
     def _choose_workflow(self) -> None:
         start = self.template_path and os.path.dirname(self.template_path) or str(config.app_data_dir())
@@ -1841,6 +1880,46 @@ class MainWindow(QMainWindow):
             self._say(f"输出目录打不开：{d}")
 
     # ============================================================ 关闭
+    def _spawn_window(self, slot: int) -> bool:
+        """起一个新的 FrameDeck 进程当副窗口（打包后是 FrameDeck.exe --slot N；源码运行是 python main.py --slot N）。"""
+        import sys
+
+        from PySide6.QtCore import QProcess
+
+        if getattr(sys, "frozen", False):
+            program, args = sys.executable, ["--slot", str(int(slot))]
+        else:
+            program = sys.executable
+            args = [str(Path(__file__).resolve().parents[2] / "main.py"), "--slot", str(int(slot))]
+        try:
+            res = QProcess.startDetached(program, args)
+            ok = res[0] if isinstance(res, (tuple, list)) else bool(res)
+            return bool(ok)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _on_new_window(self) -> None:
+        from .. import slots
+
+        n = slots.find_free_slot(2)
+        if n is None:
+            QMessageBox.information(
+                self, "窗口已经开满了",
+                f"最多同时开 {slots.MAX_SLOT} 个窗口（1 个主窗口 + {slots.MAX_SLOT - 1} 个副窗口）。\n先关掉一个再开。",
+            )
+            return
+        if self._spawn_window(n):
+            self._say(
+                f"已打开副窗口 {n}：设置沿用主窗口的，任务台和模板是空的——在里面载入另一条工作流再点开始。\n"
+                "两个窗口都往同一个 ComfyUI 提交：先点的整批先跑，另一批排队等着。",
+                14000,
+            )
+        else:
+            QMessageBox.warning(
+                self, "新窗口没开起来",
+                "系统没能启动第二个 FrameDeck 进程。\n可以手动再双击一次 FrameDeck.exe：主窗口还开着的话，它会自动变成副窗口。",
+            )
+
     def closeEvent(self, event):  # noqa: N802
         try:
             self._pg_timer.stop()

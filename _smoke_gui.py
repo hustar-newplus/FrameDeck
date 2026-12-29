@@ -359,6 +359,46 @@ shot("22_back_to_result.png")
 mock.state.gen_time = 0.12
 ai_api.stop()
 
+# 23 每张卡自定义尺寸：同一批里「跟随模板」和不同自定义分辨率混用
+from framedeck.tasks import card_custom_size as _card_size  # noqa: E402
+win._clear_cards()
+pump(0.3)
+win.input_edit.setPlainText("a fox under aurora, wide shot\n一条深夜的雨巷，霓虹")
+win.spin_perline.setValue(1)
+pump(0.2)
+win._add_from_input()
+pump(0.4)
+_c0, _c1 = win.cards[0], win.cards[1]
+_w0, _w1 = win.card_widgets[_c0.id], win.card_widgets[_c1.id]
+print("size default:", _c0.size_mode, _w0.size_combo.currentText(), _w0.size_w.value(), _w0.size_h.value(),
+      "| template size:", win._card_template_size())
+_w0.size_combo.setCurrentIndex(1)
+pump(0.2)
+print("after choosing custom:", _c0.size_mode, _c0.width, _c0.height, "| spins:", _w0.size_w.value(), _w0.size_h.value(),
+      "| spin enabled:", _w0.size_w.isEnabled(), _w0.size_h.isEnabled(), "| note:", _w0.size_note.text())
+_w0.size_w.setValue(1024)
+_w0.size_h.setValue(768)
+pump(0.2)
+_c1.size_mode = "custom"
+_c1.width, _c1.height = 1536, 640
+_w1.refresh()
+pump(0.2)
+print("card sizes:", [(_c.prompt[:10], _c.size_mode, _card_size(_c)) for _c in (_c0, _c1)])
+print("card widget texts:", _w0.size_note.text(), "|", _w1.size_note.text())
+shot("23_card_sizes.png")
+win._on_start()
+done5 = wait_until(lambda: not win._running, 90)
+pump(0.8)
+print("size batch finished:", done5, "| outputs:", len(win.outputs), "| statuses:", [_c.status for _c in (_c0, _c1)])
+_lat = []
+for _e in mock.state.history.values():
+    _api = _e["prompt"][2]
+    _ln = next(n["inputs"] for n in _api.values() if n.get("class_type") == "EmptyLatentImage")
+    _texts = [n["inputs"].get("text", "") for n in _api.values() if n.get("class_type") == "CLIPTextEncode"]
+    _lat.append((_ln["width"], _ln["height"], (_texts[0] if _texts else "")[:22]))
+print("submitted latent sizes:", _lat)
+shot("24_size_done.png")
+
 # 关闭 → 保存草稿
 win.close()
 pump(0.3)

@@ -12,8 +12,12 @@ from pathlib import Path
 APP_NAME = "FrameDeck"              # 英文名（1.3 起由 BatchDeck 改名）
 APP_TITLE = "画格"                 # 中文名
 APP_SUBTITLE = "出图任务台"
-VERSION = "1.3.0"
+VERSION = "1.5.1"
 DATA_DIR_NAME = "FrameDeck_Data"   # 绿色版数据目录：建在程序（exe）所在目录下
+# 多窗口：每个窗口占一个「槽位」。槽位 1 = 主窗口（settings.json / drafts.json）；
+# 槽位 n（2..8）= 副窗口，用各自的 settings_n.json / drafts_n.json，互不覆盖；首次打开只沿用主窗口的设置，不继承任务台/模板。
+MAX_SLOTS = 8
+_window_slot: int = 1
 # 改名前（1.2 及以前）的目录名：同级还有旧的 BatchDeck_Data 时自动搬进新目录；%APPDATA% 里的旧数据同理。
 LEGACY_PORTABLE_DIR_NAMES = ("BatchDeck_Data",)
 LEGACY_APPDATA_NAME = "BatchDeck"
@@ -313,7 +317,7 @@ def _merge(base: dict, override: dict) -> dict:
 
 
 def load_settings() -> dict:
-    raw = load_json(app_data_dir() / "settings.json", {})
+    raw = load_json(settings_file(), {})
     if not isinstance(raw, dict):
         raw = {}
     s = _merge(DEFAULT_SETTINGS, raw)
@@ -333,13 +337,64 @@ def load_settings() -> dict:
 
 
 def save_settings(settings: dict):
-    save_json(app_data_dir() / "settings.json", settings)
+    save_json(settings_file(), settings)
 
 
 def load_drafts() -> dict:
-    d = load_json(app_data_dir() / "drafts.json", {})
+    d = load_json(drafts_file(), {})
     return d if isinstance(d, dict) else {}
 
 
 def save_drafts(d: dict):
-    save_json(app_data_dir() / "drafts.json", d)
+    save_json(drafts_file(), d)
+
+
+# --------------------------------------------------------------------------- #
+# 多窗口槽位：主窗口照旧用 settings.json / drafts.json，副窗口用带 _N 后缀的文件
+# --------------------------------------------------------------------------- #
+def get_slot() -> int:
+    """当前进程的窗口槽位：1 = 主窗口，2..MAX_SLOTS = 副窗口。"""
+    return int(_window_slot)
+
+
+def set_slot(slot: int) -> None:
+    """设置当前窗口用哪个槽位（只影响本进程的读写路径）。"""
+    global _window_slot
+    try:
+        n = int(slot)
+    except Exception:
+        n = 1
+    _window_slot = n if 1 <= n <= MAX_SLOTS else 1
+
+
+def _slot_suffix(slot: int | None = None) -> str:
+    n = _window_slot if slot is None else int(slot)
+    return "" if n <= 1 else f"_{n}"
+
+
+def settings_file(slot: int | None = None) -> Path:
+    return app_data_dir() / f"settings{_slot_suffix(slot)}.json"
+
+
+def drafts_file(slot: int | None = None) -> Path:
+    return app_data_dir() / f"drafts{_slot_suffix(slot)}.json"
+
+
+def ensure_slot_files(slot: int) -> None:
+    """第一次开副窗口时，只把主窗口的 settings.json 复制一份成 settings_N（AI 接口、输出目录、启动脚本这些不用重配）。
+
+    任务台和模板（drafts.json）**不复制**：副窗口是一张空任务台 + 默认的内置模板，自己载入要跑的工作流。
+    之后两边各存各的；已经存在的 *_N 文件绝不覆盖。主窗口文件不存在时什么都不做（副窗口就用默认值）。
+    """
+    n = int(slot)
+    if n <= 1:
+        return
+    try:
+        src = app_data_dir() / "settings.json"
+        dst = settings_file(n)
+        if not dst.exists() and src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+    except Exception:
+        # 复制失败不该拦着窗口打开：副窗口顶多从默认设置开始
+        pass

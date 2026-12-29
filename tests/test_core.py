@@ -458,6 +458,76 @@ class TestEngine(unittest.TestCase):
         self.assertIn(STATUS_CANCELED, states)      # 至少后面没跑的被取消，且没有卡在 pending/queued
 
 
+class TestCardSize(unittest.TestCase):
+    """每张卡自定义尺寸：snap 规则、草稿存取、模板覆写、整批混用。"""
+
+    def test_snap_size(self):
+        self.assertEqual(tasks.snap_size(1024), 1024)
+        self.assertEqual(tasks.snap_size(1001), 1000)        # 向下取到 8 的倍数
+        self.assertEqual(tasks.snap_size(1), 64)              # 下限
+        self.assertEqual(tasks.snap_size(99999), 8192)        # 上限
+        self.assertEqual(tasks.snap_size("abc"), 1024)        # 兜底
+
+    def test_card_custom_size(self):
+        c = Card()
+        self.assertEqual(c.size_mode, "template")
+        self.assertIsNone(tasks.card_custom_size(c))          # 跟随模板
+        c.size_mode = "custom"
+        self.assertIsNone(tasks.card_custom_size(c))          # 0×0 视为无效
+        c.width, c.height = 1001, 700
+        self.assertEqual(tasks.card_custom_size(c), (1000, 696))
+        c.size_mode = "template"
+        self.assertIsNone(tasks.card_custom_size(c))
+
+    def test_draft_roundtrip(self):
+        c = Card(size_mode="custom", width=1536, height=640)
+        c2 = Card.from_dict(c.to_dict())
+        self.assertEqual((c2.size_mode, c2.width, c2.height), ("custom", 1536, 640))
+        old = Card.from_dict({"prompt": "x"})                 # 老草稿没有这些字段
+        self.assertEqual((old.size_mode, old.width, old.height), ("template", 0, 0))
+        bad = Card.from_dict({"size_mode": "weird", "width": "-5", "height": "abc"})
+        self.assertEqual((bad.size_mode, bad.width, bad.height), ("template", 0, 0))
+
+    def test_build_card_prompt_override(self):
+        tpl = basic_api()
+        info = wf.analyze(tpl)
+        api = tasks.build_card_prompt(tpl, info, "a dog", "", 7, "pfx", width=1001, height=641)
+        self.assertEqual((api["4"]["inputs"]["width"], api["4"]["inputs"]["height"]), (1000, 640))
+        self.assertEqual(api["4"]["inputs"]["batch_size"], 1)
+        self.assertEqual((tpl["4"]["inputs"]["width"], tpl["4"]["inputs"]["height"]), (512, 512))   # 模板没被改
+        self.assertEqual(api["4"]["class_type"], "EmptyLatentImage")
+        self.assertEqual(api["7"]["inputs"]["filename_prefix"], "pfx")
+        # 不传宽高 → 保持模板尺寸；只传一个也不生效
+        self.assertEqual(tasks.build_card_prompt(tpl, info, "a dog", "", 7, "pfx")["4"]["inputs"]["width"], 512)
+        self.assertEqual(tasks.build_card_prompt(tpl, info, "a dog", "", 7, "pfx", width=1000)["4"]["inputs"]["width"], 512)
+
+    def test_engine_mixed_sizes(self):
+        with tempfile.TemporaryDirectory() as out:
+            mock_srv = MockComfy(gen_time=0.05).start()
+            try:
+                client = ComfyClient(mock_srv.url)
+                tpl = basic_api()
+                info = wf.analyze(tpl)
+                cards = [
+                    Card(prompt="a cat", count=1, size_mode="custom", width=1024, height=768),
+                    Card(prompt="a dog", count=2, size_mode="custom", width=512, height=1024),
+                    Card(prompt="a bird", count=1),                       # 跟随模板 512×512
+                ]
+                eng = BatchEngine(client)
+                eng.start(cards, tpl, info, {"translate": {"use_translation": False}}, "", out, lambda k, p: None)
+                eng.wait(30)
+                self.assertTrue(all(c.status == STATUS_DONE for c in cards), [c.message for c in cards])
+                got = {}
+                for entry in mock_srv.state.history.values():
+                    api = entry["prompt"][2]
+                    latent = next(n["inputs"] for n in api.values() if n.get("class_type") == "EmptyLatentImage")
+                    got[api["2"]["inputs"]["text"]] = (latent["width"], latent["height"])
+                self.assertEqual(got, {"a cat": (1024, 768), "a dog": (512, 1024), "a bird": (512, 512)})
+                self.assertEqual(len(cards[1].outputs), 2)               # 同一张卡的 2 张用同一个自定义尺寸
+            finally:
+                mock_srv.stop()
+
+
 class TestTiers(unittest.TestCase):
     """默认档位 / 按机器自动分档 / 提示文案。"""
     GB = 1024 ** 3
@@ -691,6 +761,81 @@ class TestConfig(unittest.TestCase):
             env["BATCHDECK_DATA_DIR"] = d
             with mock.patch.dict(os.environ, env, clear=True):
                 self.assertEqual(config.app_data_dir(), Path(d))
+
+
+class TestWindowSlots(unittest.TestCase):
+    """多窗口：主窗口用 settings.json / drafts.json，副窗口用 *_N.json，槽位锁互斥。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._old_env = os.environ.get("FRAMEDECK_DATA_DIR")
+        os.environ["FRAMEDECK_DATA_DIR"] = self.tmp.name
+        config.set_slot(1)
+
+    def tearDown(self):
+        config.set_slot(1)
+        if self._old_env is None:
+            os.environ.pop("FRAMEDECK_DATA_DIR", None)
+        else:
+            os.environ["FRAMEDECK_DATA_DIR"] = self._old_env
+        self.tmp.cleanup()
+
+    def test_slot_filenames(self):
+        self.assertEqual(config.settings_file().name, "settings.json")
+        self.assertEqual(config.drafts_file().name, "drafts.json")
+        self.assertEqual(config.settings_file(2).name, "settings_2.json")
+        self.assertEqual(config.drafts_file(2).name, "drafts_2.json")
+        config.set_slot(3)
+        self.assertEqual(config.get_slot(), 3)
+        self.assertEqual(config.settings_file().name, "settings_3.json")
+        config.set_slot(99)                       # 越界回落到主窗口
+        self.assertEqual(config.get_slot(), 1)
+
+    def test_secondary_slot_gets_copy_then_saves_independently(self):
+        config.save_settings({**config.load_settings(), "output_dir": "D:/main_out"})
+        config.save_drafts({"cards": [{"id": "main1", "prompt": "a cat"}], "global_negative": "lowres"})
+        # 第一次开副窗口 2：只沿用主窗口的设置（AI 接口、输出目录等）；任务台/模板不继承，是一张空台
+        config.set_slot(2)
+        config.ensure_slot_files(2)
+        self.assertTrue((Path(self.tmp.name) / "settings_2.json").is_file())
+        self.assertFalse((Path(self.tmp.name) / "drafts_2.json").exists())
+        s2 = config.load_settings()
+        self.assertEqual(s2["output_dir"], "D:/main_out")
+        self.assertEqual(config.load_drafts(), {})
+        # 副窗口改设置、改草稿 → 只写 *_2.json，主窗口文件不变
+        s2["output_dir"] = "D:/sub_out"
+        config.save_settings(s2)
+        config.save_drafts({"cards": [{"id": "sub1", "prompt": "a dog"}], "global_negative": "blurry"})
+        config.set_slot(1)
+        self.assertEqual(config.load_settings()["output_dir"], "D:/main_out")
+        self.assertEqual(config.load_drafts()["cards"][0]["id"], "main1")
+        # 主窗口之后再改，也不会覆盖副窗口已存在的东西（ensure 不覆盖已有 *_2 文件）
+        config.save_drafts({"cards": [{"id": "main2", "prompt": "a bird"}], "global_negative": "x"})
+        config.ensure_slot_files(2)
+        config.set_slot(2)
+        self.assertEqual(config.load_drafts()["cards"][0]["id"], "sub1")
+        self.assertEqual(config.load_settings()["output_dir"], "D:/sub_out")
+
+    def test_slot_locks_are_exclusive_and_auto_fallback(self):
+        from framedeck import slots
+
+        self.assertEqual(slots.acquire_for_window(0)[0], 1)
+        # 上面拿的锁对象没释放：再要一个窗口就自动变副窗口 2
+        lf1 = slots.try_acquire(1)
+        self.assertIsNotNone(lf1)
+        self.assertIsNone(slots.try_acquire(1))      # 同一个槽位拿不到第二把锁
+        self.assertTrue(slots.slot_in_use(1))
+        self.assertFalse(slots.slot_in_use(2))
+        s, lf = slots.acquire_for_window(0)
+        self.assertEqual(s, 2)
+        self.assertIsNotNone(lf)
+        self.assertEqual(slots.find_free_slot(2), 3)
+        s3, lf3 = slots.acquire_for_window(2)        # 2 被占 → 顺延到 3
+        self.assertEqual(s3, 3)
+        lf.unlock()
+        lf3.unlock()
+        lf1.unlock()
+        self.assertEqual(slots.acquire_for_window(0)[0], 1)
 
 
 if __name__ == "__main__":

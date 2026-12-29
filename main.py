@@ -4,6 +4,7 @@
     python main.py            # 在 comfyui/ 目录下运行
     python -m framedeck.main  # 或者当包运行
     FrameDeck.exe             # 打包后双击
+    FrameDeck.exe --slot 2    # 副窗口 2：独立任务台 / 模板 / 草稿，可以同时排队另一批工作流
     python main.py --version  # 只打印版本号
     python main.py --selftest # 无界面自检（起一个假 ComfyUI，把主流程走一遍）
 """
@@ -135,9 +136,31 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(args)
     app.setApplicationName("FrameDeck")
     app.setOrganizationName("FrameDeck")
-    app.setApplicationDisplayName("画格 FrameDeck · 出图任务台")
+    # 注意：不要设 setApplicationDisplayName —— Windows 上 Qt 会把它再拼到每个窗口标题后面，
+    # 变成「…· 出图任务台 · 画格 FrameDeck · 出图任务台」这种重复。窗口标题各自由 MainWindow 设置。
     _apply_app_icon(app)
     apply_theme(app)
+
+    # ---- 多窗口槽位：主窗口用 settings.json / drafts.json；副窗口用 settings_N.json / drafts_N.json
+    from framedeck import config, slots
+
+    requested = 0
+    if "--slot" in args:
+        try:
+            requested = int(args[args.index("--slot") + 1])
+        except Exception:
+            requested = 0
+    slot, slot_lock = slots.acquire_for_window(requested)
+    if slot is None or slot_lock is None:
+        from PySide6.QtWidgets import QMessageBox
+
+        QMessageBox.warning(
+            None, "窗口已经开满了",
+            f"最多同时开 {slots.MAX_SLOT} 个画格 FrameDeck 窗口（1 个主窗口 + {slots.MAX_SLOT - 1} 个副窗口）。\n先关掉一个再开。",
+        )
+        return 0
+    config.ensure_slot_files(slot)
+    config.set_slot(slot)
     try:
         win = MainWindow()
     except OSError as exc:
@@ -154,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             "请把 FrameDeck.exe 放到你有写入权限的文件夹（比如桌面，或 D 盘自己建的目录）后再运行。",
         )
         return 1
+    win._slot_lock = slot_lock          # 窗口活着就一直拿着槽位锁；窗口关掉 / 进程退出自动释放
     win.show()
     return app.exec()
 
