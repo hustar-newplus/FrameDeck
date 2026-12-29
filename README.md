@@ -1,5 +1,10 @@
 # 画格 FrameDeck · 出图任务台
 
+> ### ⬇️ 下载
+> **[点这里下载最新版 FrameDeck.exe（v1.5.1）](https://github.com/hustar-newplus/FrameDeck/releases/latest)** · 约 50.7 MB · Windows 10 / 11 64 位 · 单文件免安装
+>
+> 全部版本与更新说明在 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases)；本版直达：[v1.5.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.5.1)。下载后先核对 SHA256（见发布说明）。
+
 一个给 ComfyUI 用的**不写 JSON 的批量出图台**：左边把提示词一行行贴进去 → 变成一张张任务卡 → 点「开始生成」→ 右边实时看结果，还能 A/B 对比、从生成图里读回提示词。
 
 从 1.1 起内置了一个**统一的 AI 接口**（OpenAI 兼容）：不会写提示词让它写（「✨ AI 写词」），不会搭 LoRA / 高清修复工作流让它搭（「✨ AI 搭工作流」）；另外可以把你写的英文提示词翻成中文显示在卡片上，方便查看——三个功能共用「设置 → AI 接口」里的一套地址 / Key / 模型，填一次就行。
@@ -46,7 +51,7 @@
 
 ### 方式一：直接用打包好的 exe
 
-双击下载到的 `FrameDeck.exe`（自己打包的话在 `dist\FrameDeck.exe`）。用起来后会在 exe 旁边出现一个 `FrameDeck_Data` 文件夹——设置、草稿、翻译缓存、默认出图都在里面，整个文件夹和 exe 一起拷走就是一个完整的绿色版。
+在仓库页面右侧的 **Releases**（或 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases/latest)）里下载 `FrameDeck.exe`，双击运行（自己打包的话在 `dist\FrameDeck.exe`）。用起来后会在 exe 旁边出现一个 `FrameDeck_Data` 文件夹——设置、草稿、翻译缓存、默认出图都在里面，整个文件夹和 exe 一起拷走就是一个完整的绿色版。
 
 ### 方式二：源码运行
 
