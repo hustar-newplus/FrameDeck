@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 发布说明与下载（Releases）
+    url: https://github.com/hustar-newplus/FrameDeck/releases/latest
+    about: 最新版 exe、SHA256、各版本更新内容

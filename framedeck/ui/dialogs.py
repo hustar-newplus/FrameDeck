@@ -218,7 +218,8 @@ class SettingsDialog(QDialog):
         self.ed_base.setPlaceholderText("https://api.deepseek.com/v1")
         self.ed_key = QLineEdit(str(ai_cfg.get("key") or ""))
         self.ed_key.setEchoMode(QLineEdit.Password)
-        self.ed_key.setPlaceholderText("sk-…（只保存在本机设置文件里；本地模型可留空）")
+        self.ed_key.setPlaceholderText("sk-…（用 Windows DPAPI 加密后保存在本机 settings.json，只有当前 Windows 用户能解开；本地模型可留空）")
+        self.ed_key.setToolTip("Key 只用于向上面填的「接口地址」发请求；磁盘上是加密的（绑定当前 Windows 用户）。远程地址强制 https，不跟随重定向。")
         self.ed_model = QLineEdit(str(ai_cfg.get("model") or ""))
         self.ed_model.setPlaceholderText("deepseek-chat")
         self.sp_temp = QDoubleSpinBox()
@@ -230,10 +231,18 @@ class SettingsDialog(QDialog):
         except Exception:
             self.sp_temp.setValue(0.7)
         form.addRow("接口地址", self.ed_base)
-        form.addRow("API Key", self.ed_key)
+        key_row = QHBoxLayout()
+        key_row.setContentsMargins(0, 0, 0, 0)
+        key_row.addWidget(self.ed_key, 1)
+        self.btn_clear_key = QPushButton("清除 Key")
+        self.btn_clear_key.setToolTip("清空输入框里的 Key；点「保存」后磁盘上的密文也会一起清掉。分享 FrameDeck_Data 之前建议先点它。")
+        self.btn_clear_key.clicked.connect(self._on_clear_key)
+        key_row.addWidget(self.btn_clear_key)
+        form.addRow("API Key", key_row)
         form.addRow("模型", self.ed_model)
         form.addRow("温度", self.sp_temp)
         lay.addLayout(form)
+        lay.addWidget(self._muted("🔒 API Key 用 Windows DPAPI 加密后保存在本机（密文绑定当前 Windows 用户：拷到别的电脑 / 别的账户解不开）；只随请求的 Authorization 头发给你上面填的接口（远程强制 https、不跟随重定向），不写日志、不写草稿、不进翻译缓存。仍建议在分享 FrameDeck_Data 之前点「清除 Key」再保存。"))
         lay.addWidget(self._muted("温度越高，写词 / 搭方案越发散（默认 0.7）；翻译固定用低温度，不受影响。"))
 
         rowt = QHBoxLayout()
@@ -249,28 +258,42 @@ class SettingsDialog(QDialog):
         lab2 = QLabel("提示词中文对照（英文 → 中文，只给你看）")
         lab2.setObjectName("h2")
         lay.addWidget(lab2)
-        self.chk_translate = QCheckBox("出图时把英文提示词翻成中文，显示在卡片上方便我查看")
+        self.chk_translate = QCheckBox("出图时把英文提示词翻成中文，显示在卡片上方便我查看（默认只用离线词典，不联网）")
         self.chk_translate.setChecked(bool(tr.get("use_translation", True)))
         lay.addWidget(self.chk_translate)
-        self.chk_api_translate = QCheckBox("保险开关：允许用上面的 AI 接口来翻译（会消耗 API 额度；不勾选就只用词典 + 免费引擎）")
+        self.chk_api_translate = QCheckBox("保险开关：允许用上面的 AI 接口来翻译（会消耗 API 额度；不勾选就只用离线词典 + 你勾选的在线引擎）")
         self.chk_api_translate.setChecked(bool(tr.get("api_translate", False)))
         lay.addWidget(self.chk_api_translate)
+        lab3 = QLabel("免费在线引擎（默认全部关闭；勾选即同意把未命中词典的英文片段发给对应第三方，仅用于翻译显示）")
+        lab3.setObjectName("muted")
+        lab3.setWordWrap(True)
+        lay.addWidget(lab3)
         row = QHBoxLayout()
         self.chk_my = QCheckBox("MyMemory")
-        self.chk_my.setChecked(bool(tr.get("free_mymemory", True)))
+        self.chk_my.setToolTip("勾选后：未命中离线词典的英文片段会发送到 MyMemory 的公共翻译接口（api.mymemory.translated.net）")
+        self.chk_my.setChecked(bool(tr.get("free_mymemory", False)))
         self.chk_gg = QCheckBox("Google 翻译")
-        self.chk_gg.setChecked(bool(tr.get("free_google", True)))
+        self.chk_gg.setToolTip("勾选后：未命中离线词典的英文片段会发送到 Google 翻译的公共接口（translate.googleapis.com）")
+        self.chk_gg.setChecked(bool(tr.get("free_google", False)))
         self.chk_yd = QCheckBox("有道")
-        self.chk_yd.setChecked(bool(tr.get("free_youdao", True)))
+        self.chk_yd.setToolTip("勾选后：未命中离线词典的英文片段会发送到有道翻译的公共接口（aidemo.youdao.com）")
+        self.chk_yd.setChecked(bool(tr.get("free_youdao", False)))
         row.addWidget(self.chk_my)
         row.addWidget(self.chk_gg)
         row.addWidget(self.chk_yd)
         row.addStretch(1)
         lay.addLayout(row)
-        lay.addWidget(self._muted("译文只用于界面显示，发给 ComfyUI 的始终是你写的英文原文。不勾保险开关时不会调用 AI 接口；勾选后优先用 AI 接口，失败再按顺序用下面勾选的免费在线引擎兜底；词典里有的常用 tag 离线直出；全部失败就不显示译文，不影响出图。"))
+        lay.addWidget(self._muted("译文只用于界面显示，发给 ComfyUI 的始终是你写的英文原文。默认只用离线词典（约 230 个常用 tag），不联网、不调用任何接口；上面三个免费在线引擎默认关闭，只有你亲手勾选才会联网；勾了保险开关才会调用 AI 接口（优先 AI 接口，失败再按顺序用你勾选的在线引擎兜底）；全部失败就不显示译文，不影响出图。"))
         lay.addStretch(1)
         self.cmb_preset.currentIndexChanged.connect(self._on_preset_changed)
         return w
+
+    def _on_clear_key(self) -> None:
+        self.ed_key.clear()
+        try:
+            self.lab_test.setText("已清空输入框里的 Key；点「保存」后磁盘上的密文也会一起清掉。")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_preset_changed(self) -> None:
         key = str(self.cmb_preset.currentData() or "")
@@ -304,6 +327,7 @@ class SettingsDialog(QDialog):
             "free_mymemory": self.chk_my.isChecked(),
             "free_google": self.chk_gg.isChecked(),
             "free_youdao": self.chk_yd.isChecked(),
+            "engines_ack": True,
         })
         return tr
 

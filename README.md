@@ -1,17 +1,19 @@
 # 画格 FrameDeck · 出图任务台
 
 > ### ⬇️ 下载
-> **[点这里下载最新版 FrameDeck.exe（v1.7.0）](https://github.com/hustar-newplus/FrameDeck/releases/latest)** · 约 50.7 MB · Windows 10 / 11 64 位 · 单文件免安装
+> **[点这里下载最新版 FrameDeck.exe（v1.7.1）](https://github.com/hustar-newplus/FrameDeck/releases/latest)** · 约 50.7 MB · Windows 10 / 11 64 位 · 单文件免安装
 >
-> 全部版本与更新说明在 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases)；本版直达：[v1.7.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.0) · [v1.6.0 说明](RELEASE_v1.6.0.md)，旧版：[v1.5.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.5.1) · [v1.3.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.3.0)。下载后先核对 SHA256（见发布说明）。
+> 全部版本与更新说明在 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases)；本版直达：[v1.7.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.1)。旧版：[v1.7.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.0) · [v1.5.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.5.1) · [v1.3.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.3.0)。下载后先核对 SHA256（见发布说明）。
 
 一个给 ComfyUI 用的**不写 JSON 的批量出图台**：左边把提示词一行行贴进去 → 变成一张张任务卡 → 点「开始生成」→ 右边实时看结果，还能 A/B 对比、从生成图里读回提示词。
 
 从 1.1 起内置了一个**统一的 AI 接口**（OpenAI 兼容）：不会写提示词让它写（「✨ AI 写词」），不会搭 LoRA / 高清修复工作流让它搭（「✨ AI 搭工作流」）；另外可以把你写的英文提示词翻成中文显示在卡片上，方便查看——三个功能共用「设置 → AI 接口」里的一套地址 / Key / 模型，填一次就行。
 
-> 翻译是**给你看**的：英文 → 中文对照，只显示在卡片上；发给 ComfyUI 的永远是你写的英文原文，不会被替换成中文（CLIP 只认英文 tag，中文发过去只会把画面弄坏）。翻译不想花 API 额度的话，默认不用 AI 接口，只用离线词典 + 免费在线引擎；要用 AI 接口翻译得在设置里显式勾上「保险开关」。
+> 翻译是**给你看**的：英文 → 中文对照，只显示在卡片上；发给 ComfyUI 的永远是你写的英文原文，不会被替换成中文（CLIP 只认英文 tag，中文发过去只会把画面弄坏）。**默认只用离线词典，不联网**：免费在线引擎（MyMemory / Google / 有道）默认全部关闭，要用得自己勾选（会提示会把英文片段发给对应第三方）；要用 AI 接口翻译得在设置里显式勾上「保险开关」。
 
-> 单机小工具，纯本地，没有账号、没有遥测。前端 PySide6（Qt），打包后是单个 `FrameDeck.exe`。
+> 单机小工具：**无账号、无遥测、不联网也能出图**。只有你亲手开启的在线翻译引擎、或你自填的 AI 接口，才会联网发送文字。前端 PySide6（Qt），打包后是单个 `FrameDeck.exe`。
+
+![界面流程演示（截图轮播，数据来自内置模拟 ComfyUI）](docs/demo.gif)
 
 从 1.2 起：
 - **默认模板按机器自动分档**（轻量 / 标准 / 高配）：默认是 768×768 · 20 步 · CFG 6 的轻量档，6 GB 显存 / 8 GB 内存的机器也能跑；第一次连上某台机器时按它的显存 / 内存自动选一档，之后记住。
@@ -90,7 +92,7 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 | 页签 | 内容 |
 |---|---|
 | 连接与启动 | ComfyUI 地址（留空=自动）、「探测一下」、标准版/低显存版启动脚本 |
-| AI 接口 | **一套配置三处共用**：服务商预设（DeepSeek / OpenAI / 本机 Ollama / 自定义）、接口地址、API Key、模型、温度、「测试连接」；下面是「提示词中文对照（英文 → 中文，只给你看）」的开关、**保险开关**「允许用上面的 AI 接口来翻译（会消耗 API 额度）」和免费兜底引擎（MyMemory / Google / 有道）。写词、搭工作流总是读这一页；翻译只在保险开关勾上时才读 |
+| AI 接口 | **一套配置三处共用**：服务商预设（DeepSeek / OpenAI / 本机 Ollama / 自定义）、接口地址、API Key（DPAPI 加密保存，「清除 Key」按钮）、模型、温度、「测试连接」；下面是「提示词中文对照（英文 → 中文，只给你看）」的开关、**保险开关**「允许用上面的 AI 接口来翻译（会消耗 API 额度）」和三个免费在线引擎（MyMemory / Google / 有道，**默认全部关闭**）。写词、搭工作流总是读这一页；翻译只在保险开关勾上时才用 AI 接口 |
 | 内置模板 | Checkpoint、宽×高、步数、CFG、采样器、调度器（连上后自动填入本机可用列表）；默认是轻量档（768×768 · 20 步 · CFG 6），第一次连上某台机器时会按它的显存 / 内存自动换成合适的一档 |
 | 输出 | 出图保存目录。填了就直接存进该文件夹；留空 = 程序目录下的 `FrameDeck_Data\results`（跟着 exe 走，不写 C 盘；和 ComfyUI 自己的 `output` 目录不是同一个地方） |
 
@@ -100,7 +102,6 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 - **留空没填**：图片默认存到程序目录下的 `FrameDeck_Data\results`（exe 旁边；源码运行时是 `comfyui\FrameDeck_Data\results`）。它和 ComfyUI 自己的 `output` 目录**不是同一个位置**——ComfyUI 出的图留在它那边，FrameDeck 会把图下载一份到自己的目录。
 - 所以每次在「输出目录」留空的情况下点 **开始生成**，会先弹一个提醒：
 
-  ![未设置输出目录的提醒](docs/screenshots/17_output_reminder.png)
 
   - **返回填写**：打开「设置 → 输出」让你选目录；选好并保存后会自动接着开始生成，没填就取消这次开始。
   - **继续生成**：这次就按默认位置（程序目录下的 `FrameDeck_Data\results`）生成，之后可点右下角「打开输出目录」找到图片。
@@ -173,8 +174,9 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 
 - 方向：把你写的**英文提示词翻成中文**，显示在卡片原文下面，方便你确认自己写了什么。**译文不会被提交**；提交给 ComfyUI（以及写进 PNG 元数据）的永远是你写的原文，负面提示词同理。纯中文提示词不翻译（显示上无变化），照原样提交。
 - `<lora:xxx:1>`、`<…>`、`embedding:xxx`、`hypernet:` 以及 `[: … :]` 权重写法等原样保留；只翻译含拉丁字母的普通片段，且只接受确实含中文的译文。
-- 引擎顺序：常用 tag 词典（约 230 条，整段覆盖时直接离线出译文，不联网、不花钱）→ **勾了保险开关才用统一 AI 接口**（低温、只输出译文）→ 免费在线引擎（MyMemory → Google → 有道，按勾选顺序；某个失败就冷却并换下一个）。全部失败则该片段没有译文，照常出图。
-- 两种情况下没有中文对照：没勾「把英文提示词翻成中文」（默认是勾的），或所有引擎都失败/没勾任何引擎。卡片仍正常出图。
+- 引擎顺序：常用 tag 词典（约 230 条，整段覆盖时直接离线出译文，不联网、不花钱）→ **勾了保险开关才用统一 AI 接口**（低温、只输出译文）→ **你勾选了的**免费在线引擎（MyMemory → Google → 有道，按勾选顺序；某个失败就冷却并换下一个）。全部失败则该片段没有译文，照常出图。
+- **联网默认关闭**：三个免费在线引擎默认全部关；只有你在「设置 → AI 接口」亲手勾选，未命中词典的英文片段才会被发给对应第三方（仅用于翻译显示）。老版本设置里没有「亲手勾选」记录（缺 `engines_ack`）的，读进来时也会被默认关掉。
+- 这些情况下没有中文对照：没勾「把英文提示词翻成中文」；或没开任何在线引擎 / 保险开关且该片段不在离线词典里（此时保持英文原文）；或所有引擎都失败。卡片仍正常出图。
 - 开了「AI 写词」或「AI 搭工作流」时注意：写词是让模型写英文 tag，本来就是英文，中文对照只是把英文再译回中文给你检查；不想要可以不勾。
 - 保险开关的意义：翻译和写词/搭工作流共用一套 AI 接口配置，但**翻译默认不走它**，免得你只想写词却悄悄被翻译请求扣额度；要用 AI 接口翻译时在「设置 → AI 接口 → 保险开关」勾上即可，随时可取消。
 
@@ -191,7 +193,9 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 - 1.2.1 修订：修复界面版（UI）工作流导入总是报「需要先连上 ComfyUI」的问题；修复消息框标准按钮（确定 / 取消 等）文字不显示的问题（翻译器对没有译文的内容返回了空串，Qt 当成「译成了空」——现在返回无译文，并顺带把 Qt 标准按钮译成中文）。
 - 1.2.2 修订：本机模型（Ollama 等）会先“思考”再写，原来写死的 75 / 90 秒超时会把「AI 写提示词」「AI 搭工作流」误判成超时（qwen3:8b 实测：写 4 条提示词约 76 秒，搭一套带 LoRA + 高清修复的 10 节点工作流约 3.8 分钟）。现在本机地址（127.0.0.1 / localhost 等）写词最多等 420 秒、搭工作流最多等 700 秒；云端模型当时仍保持 75 / 90 秒（1.2.3 起也改为 300 秒）。
 - 1.2.3 修订：云端（非本机地址）的「AI 写提示词」「AI 搭工作流」超时从 75 / 90 秒统一放宽到 **300 秒**——一次生成很多条提示词或高峰期排队时更不容易被误判超时。本机地址仍是写词 420 秒、搭工作流 700 秒；短请求（测试连接等）不变。
-- Key 只保存在本机设置文件里（`<程序目录>\FrameDeck_Data\settings.json`，明文）；写词 / 搭方案时文字会发往你填的接口；翻译只在勾了保险开关时才发往 AI 接口（否则只走词典和勾选的免费在线引擎；本机 Ollama 则不出本机）。
+- **API Key 的保护（1.7.1 起）**：Key 用 **Windows DPAPI 加密**后保存在本机 `FrameDeck_Data\settings.json`（`"dpapi:v1:…"`），密文绑定当前 Windows 用户，拷到别的电脑 / 别的账户解不开；老版本留下的明文 Key 读入时能用，并会在下一次保存时自动加密写回；解不开的密文当空 Key 处理，绝不把密文当明文发出去。
+- Key 只会放进 `Authorization: Bearer …` 请求头，发给你在上面填的那个接口地址；**远程地址强制 `https://`**（明文 `http://` 的远程地址直接拒绝发送），**不跟随任何重定向**（3xx 直接报错）；错误信息里若出现 Key 会替换成 `***`；Key 不写日志、不写草稿、不进翻译缓存、不进模型清单。设置页有「清除 Key」按钮：分享 `FrameDeck_Data` 之前点它再保存即可。
+- 写词 / 搭方案时，你输入的文字会发往你填的 AI 接口；翻译只在勾了保险开关时才发往 AI 接口（否则只在离线词典 / 你勾选的在线引擎里处理；本机 Ollama 则不出本机）。
 
 ## 模型清单（检索可用模型与 LoRA）
 
@@ -208,6 +212,42 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 - **界面**：左边是按家族分组的树（每个家族后面写着「模型 n · LoRA m」，展开能看到这一族的模型和 `[Checkpoint]` / `[UNET / GGUF]` / `[其他权重]` 标记）；右边是 LoRA 列表——**点左边哪个家族，右边就只显示那一类的 LoRA**，选「全部类别」则全部显示。顶部搜索框按名字片段筛选（同时筛家族名、模型名、LoRA 名；只影响清单显示，不改设置）。底部显示总数；「复制清单」把当前视图（受类别 / 搜索筛选影响）复制成纯文本，双击某个 LoRA 只复制它的名字。
 - **没连上 ComfyUI**：会提示先连上（清单来自节点定义；也可以在弹窗里等它现场重连一次）。
 
+## 隐私与安全
+
+一句话：**无账号、无遥测、不联网也能出图；联网只发生在你亲手开启的地方，API Key 加密保存、只发给你填的接口。**
+
+| 项目 | 行为 |
+|---|---|
+| 遥测 / 统计 / 自动更新检查 | 没有。程序不内嵌任何分析 SDK，不向作者或任何第三方上报使用数据 |
+| 出图（连 ComfyUI） | 只连你填的 / 本机探测到的 ComfyUI 地址；提示词、模型、工作流都只在你的电脑和 ComfyUI 之间 |
+| 翻译（中文对照） | **默认只用离线词典**（约 230 个常用 tag，不联网）。三个免费在线引擎（MyMemory / Google / 有道）**默认全关**，勾选时界面会写明「未命中词典的英文片段会发送给对应第三方」；AI 接口翻译另有「保险开关」（默认关）。译文只显示在卡片上，不会提交给 ComfyUI |
+| AI 写词 / AI 搭工作流 | 只在你点按钮时，把你输入的文字（以及本机模型 / LoRA 列表的名字）发给你自己配置的 AI 接口；本机 Ollama 则不出本机 |
+| API Key 存在哪 | 用 **Windows DPAPI** 加密后存在 `FrameDeck_Data\settings.json`（`"dpapi:v1:…"`）。密文绑定当前 Windows 用户与机器：拷到别的电脑 / 别的账户解不开（解不开时当空 Key，不会当明文发） |
+| 旧版明文 Key | 仍能读入，并在下一次保存设置时**自动加密写回**；设置页有「清除 Key」按钮，分享 `FrameDeck_Data` 之前点它并保存即可 |
+| Key 会发给谁 | 只放进 `Authorization: Bearer …` 请求头，发给设置里那个接口地址。**远程地址强制 `https://`**（远程 `http://` 直接拒绝发送）；**不跟随重定向**（3xx 直接报错）；错误信息中如出现 Key 会自动替换为 `***` |
+| Key 会写进别处吗 | 不会写进日志、草稿（`drafts*.json`）、翻译缓存、模型清单、截图或任何遥测；`drafts` / 缓存里只有提示词文本、译文和模板 |
+| 分享数据目录前 | 建议：设置里「清除 Key」并保存；`FrameDeck_Data` 里还可能有你的提示词草稿、生成图（`results`）和翻译缓存，是否一起分享由你决定 |
+
+不在本程序控制范围内的：你的系统代理 / 安全软件、浏览器、ComfyUI 自身及其自定义节点的联网行为、以及你在第三方 AI 服务处的数据政策。
+
+## 适合谁、不适合什么（能做什么 / 不能做什么）
+
+**适合**
+
+- 有一台能跑 ComfyUI 的电脑，想用「一行一条提示词 → 任务卡 → 一次出几十张」的批量方式，但不想天天抄工作流 JSON、改 batch / seed 的人。
+- 用 Animagine / Illustrious / ANIMA / Krea 2（GGUF）这类文生图 / LoRA 链路，需要「整批进度、逐张预览、A/B 对比、从图里读回提示词」的人。
+- 想用中文写想法、让 AI 帮你写 tag 或搭一套文生图工作流（可接 DeepSeek、OpenAI 或本机 Ollama）、又希望**默认不联网**的人。
+
+**不适合 / 暂时做不到**
+
+- 每张卡想换一套 LoRA / 另一种画风预设、要做 LoRA 矩阵或参数扫描的——现在是**整批共用一个模板**，每张卡只能单独改提示词、负面、张数、种子、宽高。需要真正的矩阵 / 扫描时，请直接用 ComfyUI 批量节点、SwarmUI 或自己写脚本。每卡单独选 LoRA / 预设是后续方向。
+- Flux / SD3 等要 DualCLIPLoader 双编码器的链路、图生图批量、ControlNet / IPAdapter / 视频模型：AI 搭工作流不会自动搭这些（手动载入你们自己写好的 API 工作流可以出图，但批量替换只覆盖提示词 / 种子 / 宽高）。
+- 完全不想碰 ComfyUI、双击就要出图的：那更适合直接用 Fooocus / Forge / 在线站点；FrameDeck 是「给 ComfyUI 加一层批量台」，不是替代品。
+- 手机 / 云端使用：只有 Windows x64 桌面版。
+
+**和 ComfyUI 原生比**：原生什么都能做，但每次批量要手动改节点或写 JSON；FrameDeck 只做「批量文生图」这一条线，把它做成中文任务卡 + 进度 + 预览 + 存档草稿。
+**和 SwarmUI / A1111 比**：它们功能更全、社区更大；FrameDeck 的不同点只在「中文、轻量、绿色单文件、统一 AI 接口、默认离线」，适合小规模自用。
+
 ## 目录结构
 
 ```
@@ -216,7 +256,8 @@ comfyui/
 ├─ requirements.txt
 ├─ README.md
 ├─ framedeck/
-│  ├─ config.py            设置/草稿/路径
+│  ├─ config.py            设置/草稿/路径、密钥加密存取
+│  ├─ secrets.py           API Key 的 Windows DPAPI 加密、错误信息脱敏
 │  ├─ ai.py                统一 AI 接口：chat、写提示词、搭工作流方案
 │  ├─ comfy_client.py      ComfyUI HTTP 客户端、自动探测
 │  ├─ workflow.py          工作流解析（UI/API）、内置模板、校验
@@ -236,9 +277,11 @@ comfyui/
 │     └─ main_window.py    主窗口
 ├─ tests/
 │  ├─ mock_comfy.py        假 ComfyUI（stdlib http.server，可单独跑）
-│  ├─ test_core.py         52 个单元/集成测试（客户端 / 探测 / 工作流 / 翻译 / 引擎 / 自动分档 / 进度事件 / 绿色目录 / 多窗口槽位）
+│  ├─ test_core.py         55 个单元/集成测试（客户端 / 探测 / 工作流 / 翻译 / 引擎 / 自动分档 / 进度事件 / 绿色目录 / 多窗口槽位）
 │  ├─ test_ai.py           48 个：统一 AI 接口 / 写词 / 搭工作流 / 翻译只供查看 / 端到端（内置假 OpenAI + 假 ComfyUI）
-│  └─ test_catalog.py      20 个：模型清单（收集 / 家族归类 / ANIMA 与 Animagine 分族 / 辅助权重与 VAE 过滤 / 搜索与筛选 / 文本清单）
+│  ├─ test_catalog.py      20 个：模型清单（收集 / 家族归类 / ANIMA 与 Animagine 分族 / 辅助权重与 VAE 过滤 / 搜索与筛选 / 文本清单）
+│  └─ test_privacy.py      11 个：隐私默认值 / DPAPI 加密存取 / 旧明文迁移 / 草稿不含 Key / https 守卫 / 不跟随重定向 / 脱敏
+├─ .github/                Actions（windows-latest 跑测试）、Issue 模板
 ├─ _smoke_gui.py           离屏 GUI 冒烟（截图到 docs/screenshots）
 ├─ FrameDeck_Data/         运行时自动生成的数据目录（settings / drafts / results）
 └─ docs/screenshots/       界面截图
@@ -248,9 +291,11 @@ comfyui/
 
 ```bash
 cd comfyui
-python -m unittest tests.test_core          # 52 个测试：客户端/探测/工作流/翻译/引擎/自动分档/进度事件/绿色目录/多窗口（假 ComfyUI，不联网）
+python -m unittest tests.test_core          # 55 个测试：客户端/探测/工作流/翻译/引擎/自动分档/进度事件/绿色目录/多窗口/隐私默认值（假 ComfyUI，不联网）
 python -m unittest tests.test_ai            # 48 个测试：统一 AI 接口/写词/搭工作流/译文只供查看/端到端（假 OpenAI，不联网、不花钱）
 python -m unittest tests.test_catalog       # 20 个测试：模型清单（只用构造的 object_info，不连 ComfyUI、不读磁盘）
+python -m unittest tests.test_privacy       # 11 个测试：DPAPI 加密存取 / 旧明文迁移 / 草稿不含 Key / https 守卫 / 不跟随重定向 / 脱敏
+# 合计 134 个测试，全部不联网、不花钱
 python main.py --selftest                   # 无界面自检（带 GUI 主流程，离屏）
 python _smoke_gui.py                         # 离屏走完整界面流程并截图（需要能听 8188 端口；被真 ComfyUI 占着就 FRAMEDECK_SMOKE_PORT=8189，并带 QT_QPA_FONTDIR=C:/Windows/Fonts 才有中文字体）
 python tests/mock_comfy.py 8188              # 想手动体验：先起假 ComfyUI，再开 FrameDeck
@@ -258,13 +303,26 @@ python tests/mock_comfy.py 8188              # 想手动体验：先起假 Comfy
 
 > 想不接真 ComfyUI 体验界面：先 `python tests/mock_comfy.py 8188`，再启动 FrameDeck，它会自动连上；假服务器会出写着 `mock xxxxx` 的占位图，提示词里带「失败测试」的卡会模拟一次 CUDA OOM 失败。
 
+## 版本说明与发布节奏
+
+- 已发 GitHub Release / tag 的版本：**v1.3.0、v1.5.1、v1.7.0、v1.7.1**。
+- **v1.4.0、v1.5.0、v1.6.0** 是两三天快速迭代里的中间版本，只有仓库里的发布说明（`RELEASE_v1.4.0.md` / `RELEASE_v1.5.0.md` / `RELEASE_v1.6.0.md`），**没有单独发 Release 或 tag**；它们的内容分别包含在后来的 v1.4.0（当前版已有）与 v1.5.1 / v1.7.x 里。
+- 之后会放慢节奏、攒够一批改动再发版；版本号与 `RELEASE_v*.md`、Release 页、`--version` 输出保持一致。
+
+## 反馈、参与和复现
+
+- 遇到问题请到 [Issues](https://github.com/hustar-newplus/FrameDeck/issues) 反馈；点「新建 Issue」时会看到一个表单，请尽量填上 **Windows 版本、显卡 / 显存、ComfyUI 版本、是否低显存启动、复现步骤与截图**（见 `.github/ISSUE_TEMPLATE/`）。
+- **任何人都可以复现测试**：`.github/workflows/tests.yml` 会在 GitHub Actions 的 `windows-latest` 上安装依赖、跑全部 134 个单元 / 集成测试（全部使用内置假 ComfyUI / 假 AI 接口，不联网、不花钱）以及 `python main.py --selftest`。你也可以在本地 `Actions` 标签页看到每次提交的结果。
+- 只有作者自测过（这台 8 GB 显存笔记本 + ComfyUI 0.43.0 + Ollama qwen3:8b）；**欢迎在不同显卡 / ComfyUI 版本上试跑并报告结果**——独立复现和踩坑记录是对这个项目最有帮助的东西。
+
 ## 已知限制 / 说明
 
 - 自动化测试用的是**内置的 MockComfy + 假 OpenAI 接口**；也在本机真实 ComfyUI 0.43.0 上实测过载入 Krea2 界面版工作流，并用本机 Ollama（qwen3:8b）实测过 AI 写词与 AI 搭工作流。若你的整合包节点名不同，载入时会提示不匹配。AI 写词 / 搭方案的实际质量取决于你填的模型。
 - AI 搭出来的工作流只用 ComfyUI 核心节点 + `UnetLoaderGGUF`（GGUF 模型加载器，属常见自定义节点）；支持两条文生图链路：Checkpoint 链（CheckpointLoaderSimple / LoraLoader / …）与单编码器 UNET 链（UnetLoaderGGUF / UNETLoader → LoraLoaderModelOnly → KSampler，CLIPLoader → CLIPTextEncode ×2，VAELoader → VAEDecode），都可带 LatentUpscaleBy + 第二次 KSampler 高清修复。需要 DualCLIPLoader / TripleCLIPLoader 等其它结构的模型（Flux、SD3 等）、ControlNet、IPAdapter 等玩法不在 AI 搭建范围（手动载入工作流不受影响）。AI 选 CLIP type / 文本编码器 / VAE 靠提示词里的配套规则，选错了可以在生成的方案里看到并重新生成或手动改。
-- 翻译用的公共免费接口可能时好时坏（失败就不显示那一段的中文对照，不影响出图）；想要稳定可用，就在「设置 → AI 接口」勾上保险开关走统一 AI 接口（本机 Ollama 也可），或勾选 MyMemory / Google / 有道里你能连通的引擎。译文质量随引擎而异，仅供参考。
+- 翻译的免费在线引擎默认全部关闭（保护隐私）；它们也是公共接口，可能时好时坏。想要中文对照：离线词典已覆盖常用 tag；要更完整的译文就在「设置 → AI 接口」亲手勾选 MyMemory / Google / 有道里你能连通的（会把这些英文片段发给对应第三方），或勾上保险开关走你自己的 AI 接口（本机 Ollama 也可）。译文质量随引擎而异，仅供参考。
 - 批量矩阵只做「提示词 × 张数」；AI 方案里的 LoRA 与高清修复是模板级设置（所有卡共用），每张卡单独换 LoRA 的矩阵、图生图参数批量未做（留作后续）。1.4 起每张卡可以单独覆盖输出宽高（见上），但整批仍只能共用同一个工作流模板；同一批里跑两套不同结构的链路不支持。
 - 多窗口是「多个独立进程排队」而不是 GPU 并行：ComfyUI 单队列，先点开始的那一整批先跑完，再轮到下一批；窗口之间不共享任务卡 / 模板（各存各的草稿）。关掉窗口再打开，副窗口的草稿会恢复；副窗口第一次打开时只沿用当时主窗口的 `settings.json`（AI 接口、输出目录、启动脚本等），**不复制** `drafts.json`：任务台和模板从空的开始。
 - 「显示进度」里的采样步数（`采样 x / y 步`）依赖 ComfyUI 的 WebSocket（`/ws`）推送和 `websocket-client` 包；连不上 ws、没装这个包、或你的 ComfyUI 版本不推 progress 时，进度页照样显示总进度、张数统计、阶段与每张卡的状态，只是没有 x/y 步数——不影响出图。
 - 从 1.2 起程序不往 C 盘用户目录（`%APPDATA%`）写数据；但若旧版本已经建过 `%APPDATA%\BatchDeck`，第一次启动时会把它搬进程序目录并删除（见「数据目录」）。 1.3 改名后，程序目录里旧的 `BatchDeck_Data` 同样会自动搬成 `FrameDeck_Data`。
+- API Key 加密依赖 Windows DPAPI：只在 Windows 上生效；源码在非 Windows 上运行时 `secrets.protect` 退回明文保存（仅用于开发，不建议）。DPAPI 保护的是「静态保存」：同一 Windows 用户下运行的程序（含本程序自己的 ai.py）在需要发请求时可以解密 Key——这是正常工作的前提。
 - 面向 Windows（打包 exe）；源码在 macOS/Linux 上理论上可跑但未验证。

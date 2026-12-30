@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import requests
 
 from . import config
+from . import secrets as _secrets
 from . import workflow as wf
 
 
@@ -48,6 +49,35 @@ def is_local_base(base: str) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0", "host.docker.internal")
+
+
+def _safe_base(base: str) -> str:
+    """给错误信息显示用的地址：去掉可能被误填进去的 user:pass@ 和 ?query，避免把敏感内容显示出来。"""
+    try:
+        u = urlparse(str(base or ""))
+        host = u.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = "[" + host + "]"
+        port = (":" + str(u.port)) if u.port else ""
+        return f"{u.scheme}://{host}{port}{u.path or ''}"
+    except Exception:  # noqa: BLE001
+        return "（地址无法解析）"
+
+
+def transport_problem(base: str, key: str) -> str | None:
+    """Key 的传输守卫：远程地址必须 https；返回问题描述，None 表示可以安全发送。
+
+    本机地址（127.0.0.1 / localhost 等）可以走 http，不出本机。
+    """
+    if not key or is_local_base(base):
+        return None
+    try:
+        scheme = (urlparse(str(base or "")).scheme or "").lower()
+    except Exception:  # noqa: BLE001
+        scheme = ""
+    if scheme != "https":
+        return "为保护 API Key，远程 AI 接口必须使用 https:// 地址；不会用明文 http 把 Key 发出去（本机地址 127.0.0.1 / localhost 可以用 http）。"
+    return None
 
 
 def is_configured(ai: dict) -> bool:
@@ -131,6 +161,9 @@ def chat(ai: dict, messages: list[dict], temperature: float | None = None, timeo
         raise AIError("还没填模型名（例如 deepseek-chat）")
     if not key and not is_local_base(base):
         raise AIError("还没填 API Key（地址不是本机，需要 Key）")
+    guard = transport_problem(base, key)
+    if guard:
+        raise AIError(guard)
     url = base + "/chat/completions"
     headers = {"Content-Type": "application/json"}
     if key:
@@ -143,16 +176,21 @@ def chat(ai: dict, messages: list[dict], temperature: float | None = None, timeo
         pass
     if max_tokens:
         payload["max_tokens"] = int(max_tokens)
+    shown = _safe_base(base)                      # 错误信息里只显示脱敏后的地址
     try:
-        r = requests.post(url, headers=headers, json=payload, timeout=(6, max(5.0, float(timeout))))
+        # allow_redirects=False：带 Key 的请求绝不跟随重定向（防止 Key 被转发到别的主机）
+        r = requests.post(url, headers=headers, json=payload, timeout=(6, max(5.0, float(timeout))),
+                          allow_redirects=False)
     except requests.exceptions.ConnectTimeout:
-        raise AIError(f"连接 AI 接口超时：{base}（地址 / 网络对吗？本机模型的话确认服务已启动）") from None
+        raise AIError(f"连接 AI 接口超时：{shown}（地址 / 网络对吗？本机模型的话确认服务已启动）") from None
     except requests.exceptions.ReadTimeout:
         raise AIError(f"AI 接口等了 {int(timeout)} 秒还没回（模型太慢或太忙），稍后再试") from None
     except requests.exceptions.ConnectionError:
-        raise AIError(f"连不上 AI 接口：{base}（地址对吗？本机模型的话确认服务已启动）") from None
+        raise AIError(f"连不上 AI 接口：{shown}（地址对吗？本机模型的话确认服务已启动）") from None
     except requests.RequestException as e:
-        raise AIError(f"请求 AI 接口出错：{e}") from None
+        raise AIError("请求 AI 接口出错：" + _secrets.redact(str(e), key)) from None
+    if 300 <= r.status_code < 400:
+        raise AIError(f"AI 接口返回了重定向（{r.status_code}）。为保护 API Key 不会跟随跳转——请把接口地址直接填成最终地址。")
     if r.status_code != 200:
         detail = ""
         try:
@@ -160,7 +198,7 @@ def chat(ai: dict, messages: list[dict], temperature: float | None = None, timeo
             detail = str((j.get("error") or {}).get("message") or j.get("message") or "")
         except Exception:  # noqa: BLE001
             detail = (r.text or "").strip()
-        detail = " ".join(detail.split())[:200]
+        detail = _secrets.redact(" ".join(detail.split())[:200], key)   # 服务器回显里若带了 Key，也要抹掉
         reason = {
             400: "请求被拒绝（400）——模型名 / 参数可能不对",
             401: "API Key 不对或没权限（401）",

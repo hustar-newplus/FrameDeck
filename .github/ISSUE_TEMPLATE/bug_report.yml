@@ -1,0 +1,71 @@
+name: 报告一个问题 / Bug
+description: 出图失败、界面异常、兼容性问题等。请尽量填全环境信息，方便复现。
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！在提交之前请先确认：**不要粘贴 API Key、`settings*.json` 原文或含隐私的截图**。
+  - type: input
+    id: version
+    attributes:
+      label: FrameDeck 版本
+      description: 发布说明里的版本号，或 exe「属性 → 详细信息 → 产品版本」
+      placeholder: "例如 v1.7.1 / 1.7.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      placeholder: "例如 Windows 11 家庭中文版 23H2 / Windows 10 22H2"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: 显卡 / 显存 / 内存
+      placeholder: "例如 RTX 4060 Laptop 8 GB 显存 / 16 GB 内存"
+    validations:
+      required: true
+  - type: input
+    id: comfyui
+    attributes:
+      label: ComfyUI 版本与启动方式
+      description: 是官方 portable / 整合包 / Desktop？标准版还是低显存版（--lowvram）？
+      placeholder: "例如 ComfyUI 0.43.0 portable，run_nvidia_gpu.bat 低显存模式"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 你做了什么、期望发生什么、实际发生了什么
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 载入工作流 ……
+        2. 填提示词 / 点击 ……
+        3. 出现 ……
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错文字 / 截图
+      description: 界面上的报错原文、ComfyUI 控制台最后几十行、截图（请打码掉个人信息与 Key）
+  - type: input
+    id: workflows
+    attributes:
+      label: 相关的工作流 / 自定义节点（可选）
+      placeholder: "例如 Krea2 UI 工作流 + UnetLoaderGGUF、LoRA 名等"
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我确认没有把 API Key、settings.json 原文或其它隐私信息贴进来
+          required: true

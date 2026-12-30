@@ -196,6 +196,9 @@ class Translator:
         host = (urllib.parse.urlparse(base).hostname or "").lower()
         if not key and host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
             raise TranslationUnavailable("未配置 Key")
+        # Key 的传输守卫：远程必须 https（不发明文 http）
+        if key and host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0") and (urllib.parse.urlparse(base).scheme or "").lower() != "https":
+            raise TranslationUnavailable("远程翻译接口必须用 https")
         headers = {"Authorization": "Bearer " + key} if key else {}
         data = self._http_json("POST", base + "/chat/completions", headers=headers, json={
             "model": st.get("openai_model") or "deepseek-chat", "temperature": 0.1, "stream": False,
@@ -260,11 +263,11 @@ class Translator:
             lst.append(("DeepL", self._eng_deepl))
         if st.get("libre_url") and st.get("libre_key"):
             lst.append(("LibreTranslate", self._eng_libre))
-        if st.get("free_mymemory", True):
+        if st.get("free_mymemory", False):
             lst.append(("MyMemory", self._eng_mymemory))
-        if st.get("free_google", True):
+        if st.get("free_google", False):
             lst.append(("Google", self._eng_google))
-        if st.get("free_youdao", True):
+        if st.get("free_youdao", False):
             lst.append(("有道", self._eng_youdao))
         return [(n, f) for n, f in lst if not self._cool(n)]
 

@@ -838,5 +838,45 @@ class TestWindowSlots(unittest.TestCase):
         self.assertEqual(slots.acquire_for_window(0)[0], 1)
 
 
+class TestPrivacyDefaults(unittest.TestCase):
+    """1.7.1：三个免费在线翻译引擎默认关闭；旧版设置（没有 engines_ack 键）自动迁移成关闭；用户亲手勾选后保留。"""
+
+    def test_fresh_defaults_do_not_send_prompts_online(self):
+        self.assertFalse(config.DEFAULT_TRANSLATE["free_mymemory"])
+        self.assertFalse(config.DEFAULT_TRANSLATE["free_google"])
+        self.assertFalse(config.DEFAULT_TRANSLATE["free_youdao"])
+        self.assertFalse(config.DEFAULT_TRANSLATE["api_translate"])
+        self.assertTrue(config.DEFAULT_TRANSLATE["use_translation"])   # 离线词典对照仍默认开
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"FRAMEDECK_DATA_DIR": d}):
+            tr = config.load_settings()["translate"]
+            for k in ("free_mymemory", "free_google", "free_youdao", "api_translate"):
+                self.assertFalse(tr[k], k)
+        # 默认配置下翻译器没有任何在线引擎可用，只剩离线词典
+        from framedeck import translate as T
+        t = T.Translator()
+        self.assertEqual(t._engines(dict(config.DEFAULT_TRANSLATE)), [])
+
+    def test_legacy_settings_with_implicit_online_engines_are_migrated_off(self):
+        legacy = {"use_translation": True, "free_mymemory": True, "free_google": True, "free_youdao": True,
+                  "custom_mode": "none", "openai_key": ""}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"FRAMEDECK_DATA_DIR": d}):
+            config.save_json(Path(d) / "settings.json", {"translate": legacy})
+            tr = config.load_settings()["translate"]
+            self.assertFalse(tr["free_mymemory"])
+            self.assertFalse(tr["free_google"])
+            self.assertFalse(tr["free_youdao"])
+            self.assertTrue(tr["engines_ack"])
+
+    def test_explicit_opt_in_is_kept(self):
+        chosen = {"use_translation": True, "free_mymemory": True, "free_google": False, "free_youdao": True,
+                  "engines_ack": True, "custom_mode": "none"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"FRAMEDECK_DATA_DIR": d}):
+            config.save_json(Path(d) / "settings.json", {"translate": chosen})
+            tr = config.load_settings()["translate"]
+            self.assertTrue(tr["free_mymemory"])
+            self.assertFalse(tr["free_google"])
+            self.assertTrue(tr["free_youdao"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

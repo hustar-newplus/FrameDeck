@@ -9,10 +9,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import secrets
+
 APP_NAME = "FrameDeck"              # 英文名（1.3 起由 BatchDeck 改名）
 APP_TITLE = "画格"                 # 中文名
 APP_SUBTITLE = "出图任务台"
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 DATA_DIR_NAME = "FrameDeck_Data"   # 绿色版数据目录：建在程序（exe）所在目录下
 # 多窗口：每个窗口占一个「槽位」。槽位 1 = 主窗口（settings.json / drafts.json）；
 # 槽位 n（2..8）= 副窗口，用各自的 settings_n.json / drafts_n.json，互不覆盖；首次打开只沿用主窗口的设置，不继承任务台/模板。
@@ -44,14 +46,20 @@ DEFAULT_TRANSLATE = {
     "openai_key": "",
     "openai_model": "deepseek-chat",
     "deepl_key": "",
-    "free_mymemory": True,
-    "free_google": True,
-    "free_youdao": True,
+    # 三个免费在线翻译引擎默认全部关闭：不勾选就绝不把提示词发给第三方。
+    # 默认的「中文对照」只用本地离线词典（约 230 个常用 tag），不联网。
+    "free_mymemory": False,
+    "free_google": False,
+    "free_youdao": False,
+    "engines_ack": True,            # 用户是否已就「在线翻译引擎」做过选择（新装 = 已确认默认关闭；旧版设置没有这个键 → 自动关掉三个在线引擎）
     "libre_url": "",
     "libre_key": "",
     "use_translation": True,
     "api_translate": False,         # 保险：默认不拿 AI 接口做翻译，显式勾选才用（会消耗额度）
 }
+
+# 这些键里放的是密钥 / Key：保存时用 Windows DPAPI 加密，读取时解密，绝不以明文落盘
+_TRANSLATE_SECRET_KEYS = ("openai_key", "deepl_key", "libre_key")
 
 DEFAULT_SETTINGS = {
     "comfy_url": "",
@@ -324,6 +332,13 @@ def load_settings() -> dict:
     s["ai"] = _merge(DEFAULT_AI, s.get("ai") or {})
     # 翻译子项也做一次合并，防止旧版本缺键
     s["translate"] = _merge(DEFAULT_TRANSLATE, s.get("translate") or {})
+    # 1.7.1 隐私默认值迁移：旧版默认把三个免费在线引擎设为开，用户没有主动选过。
+    # 旧设置里没有 engines_ack 这个键 → 视为没做过选择 → 强制关掉（用户之后在设置里亲手勾选会连同 engines_ack 一起存盘，不再被重置）。
+    old_tr = raw.get("translate")
+    if isinstance(old_tr, dict) and "engines_ack" not in old_tr:
+        s["translate"]["free_mymemory"] = False
+        s["translate"]["free_google"] = False
+        s["translate"]["free_youdao"] = False
     # 1.0 的 API 配置只放在「翻译」里：读旧设置时自动搬进统一 AI 接口，不丢 Key
     if not isinstance(raw.get("ai"), dict):
         old = raw.get("translate") or {}
@@ -333,11 +348,42 @@ def load_settings() -> dict:
             s["ai"]["model"] = str(old.get("openai_model") or "")
             if old.get("custom_mode") == "openai":
                 s["ai"]["preset"] = "custom"
+    # ---- 密钥解密：磁盘上应为 dpapi:v1:…（老版本留下的明文也能读）；解不开的密文当空 Key 处理
+    raw_ai = raw.get("ai") if isinstance(raw.get("ai"), dict) else {}
+    raw_tr = raw.get("translate") if isinstance(raw.get("translate"), dict) else {}
+    s["ai"]["key"] = secrets.unprotect(str(s["ai"].get("key") or ""))
+    for k in _TRANSLATE_SECRET_KEYS:
+        if s["translate"].get(k):
+            s["translate"][k] = secrets.unprotect(str(s["translate"][k]))
+    # ---- 自动升级：发现磁盘上还是明文 Key（老版本留下的）→ 立刻用密文重写一次
+    try:
+        plain_on_disk = False
+        for val in [raw_ai.get("key")] + [raw_tr.get(k) for k in _TRANSLATE_SECRET_KEYS]:
+            if isinstance(val, str) and val.strip() and not secrets.is_protected(val):
+                plain_on_disk = True
+        if plain_on_disk and secrets.available():
+            save_settings(s)
+    except Exception:  # noqa: BLE001
+        pass
     return s
 
 
+def _seal_secrets(settings: dict) -> dict:
+    """返回一份副本：把 Key 类字段加密后再落盘（不动调用方手里的明文对象）。"""
+    out = copy.deepcopy(settings)
+    ai = out.get("ai")
+    if isinstance(ai, dict) and ai.get("key"):
+        ai["key"] = secrets.protect(str(ai.get("key")))
+    tr = out.get("translate")
+    if isinstance(tr, dict):
+        for k in _TRANSLATE_SECRET_KEYS:
+            if tr.get(k):
+                tr[k] = secrets.protect(str(tr.get(k)))
+    return out
+
+
 def save_settings(settings: dict):
-    save_json(settings_file(), settings)
+    save_json(settings_file(), _seal_secrets(settings))
 
 
 def load_drafts() -> dict:

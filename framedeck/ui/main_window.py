@@ -593,7 +593,7 @@ class MainWindow(QMainWindow):
         # ---- 状态栏
         sb = self.statusBar()
         sb.setSizeGripEnabled(False)
-        perm = QLabel(f"画格 FrameDeck {__version__} · 纯本地 · 无遥测")
+        perm = QLabel(f"画格 FrameDeck {__version__} · 无遥测 · 翻译联网可选")
         perm.setObjectName("faint")
         sb.addPermanentWidget(perm)
 

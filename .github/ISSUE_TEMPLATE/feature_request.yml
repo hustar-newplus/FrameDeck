@@ -1,0 +1,22 @@
+name: 建议 / 新功能
+description: 想让它多做什么、或者哪里用着别扭
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望它能做什么？
+      description: 描述你现在的用法、卡在哪里、希望变成什么样
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 你现在是怎么绕过去的（可选）
+      placeholder: "例如手动改 JSON、分两批跑、用别的工具……"
+  - type: input
+    id: version
+    attributes:
+      label: FrameDeck 版本
+      placeholder: "v1.7.1"
