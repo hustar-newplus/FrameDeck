@@ -212,7 +212,7 @@ class AIWorkflowDialog(QDialog):
         head.setObjectName("h2")
         lay.addWidget(head)
         tip = QLabel(
-            "拼出来的是 ComfyUI 自带节点组成的 API 工作流：文生图 → （可选）LoRA 链 → （可选）潜空间放大 + 二次采样高清修复。"
+            "拼出来的是 API 工作流：主模型可以是 Checkpoint，也可以是 UNET / GGUF（自动配好 CLIPLoader 文本编码器与 VAELoader）→（可选）LoRA 链 →（可选）潜空间放大 + 二次采样高清修复。"
             "AI 只会从下面这些本机已有的选项里挑，编造不存在的模型 / LoRA 会被忽略。"
         )
         tip.setObjectName("muted")
@@ -221,7 +221,8 @@ class AIWorkflowDialog(QDialog):
 
         ch = self._choices
         avail = QLabel(
-            f"本机可用：Checkpoint {len(ch.get('checkpoints') or [])} 个 · LoRA {len(ch.get('loras') or [])} 个 · "
+            f"本机可用：Checkpoint {len(ch.get('checkpoints') or [])} 个 · UNET/GGUF {len(ch.get('unets') or [])} 个 · "
+            f"LoRA {len(ch.get('loras') or [])} 个 · 文本编码器 {len(ch.get('clip_models') or [])} 个 · VAE {len(ch.get('vaes') or [])} 个 · "
             f"采样器 {len(ch.get('samplers') or [])} 个 · 调度器 {len(ch.get('schedulers') or [])} 个"
         )
         avail.setObjectName("faint")
@@ -296,8 +297,12 @@ class AIWorkflowDialog(QDialog):
         if not ai_core.is_configured(self._ai):
             self._set_status("AI 接口还没配好：请到 设置 → AI 接口 填好地址、Key 和模型。", False)
             return
-        if not (self._choices.get("checkpoints") or []):
-            self._set_status("本机 Checkpoint 列表是空的，搭不了工作流。", False)
+        ch = self._choices or {}
+        if not (ch.get("checkpoints") or ch.get("unets")):
+            self._set_status("本机既没有 Checkpoint 也没有 UNET / GGUF 模型，搭不了工作流。", False)
+            return
+        if not ch.get("checkpoints") and not (ch.get("clip_models") and ch.get("clip_types") and ch.get("vaes")):
+            self._set_status("本机只有 UNET / GGUF 模型，但缺少配套的文本编码器（CLIPLoader）/ type / VAE，搭不了 UNET 工作流。", False)
             return
         self.api = None
         self.plan = None

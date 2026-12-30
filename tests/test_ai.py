@@ -103,12 +103,7 @@ class MockAI:
 
 
 def mock_choices() -> dict:
-    return {
-        "checkpoints": collect_options(OBJECT_INFO, "ckpt_name"),
-        "loras": collect_options(OBJECT_INFO, "lora_name"),
-        "samplers": collect_options(OBJECT_INFO, "sampler_name"),
-        "schedulers": collect_options(OBJECT_INFO, "scheduler"),
-    }
+    return wf.extract_choices(OBJECT_INFO)
 
 
 def ai_cfg(url: str, key: str = "sk-test") -> dict:
@@ -539,6 +534,180 @@ class TestPlanWorkflow(unittest.TestCase):
         _, p = wf.build_plan_workflow(GOOD_PLAN, self.choices)
         text = wf.plan_text(p)
         for needle in ("电影感雨夜", "detail.safetensors", "高清修复", "dpmpp_2m", "已忽略", "not_on_this_machine"):
+            self.assertIn(needle, text)
+
+
+class TestPlanWorkflowUnet(unittest.TestCase):
+    """AI 搭工作流：UNET / GGUF 分支（UnetLoaderGGUF → LoraLoaderModelOnly 链 → KSampler，
+    CLIPLoader(clip_name, type) → CLIPTextEncode ×2，VAELoader → VAEDecode）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.api = MockAI().start()
+        cls.choices = mock_choices()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.api.stop()
+
+    def setUp(self):
+        self.api.state.replies.clear()
+        self.api.state.requests.clear()
+
+    def _unet_plan(self, **over):
+        plan = {
+            "title": "Krea2 雨夜", "kind": "unet", "checkpoint": "",
+            "unet": "krea2-turbo-Q4.gguf", "clip_name": "qwen3vl_4b_fp8.safetensors",
+            "clip_type": "krea2", "vae_name": "qwen_image_vae.safetensors",
+            "width": 832, "height": 1216, "steps": 12, "cfg": 1.0,
+            "sampler_name": "euler", "scheduler": "normal",
+            "positive": "1girl, rainy neon street", "negative": "lowres",
+            "loras": [], "hires": None,
+        }
+        plan.update(over)
+        return plan
+
+    def test_choices_include_unet_clip_vae(self):
+        ch = self.choices
+        self.assertEqual(ch["unets"], ["krea2-turbo-Q4.gguf", "anima-base-v1.0.safetensors"])
+        self.assertEqual(ch["unet_loaders"]["krea2-turbo-Q4.gguf"], {"class_type": "UnetLoaderGGUF", "input": "unet_name"})
+        self.assertEqual(ch["clip_models"], ["clip_l.safetensors", "qwen3vl_4b_fp8.safetensors"])
+        self.assertEqual(ch["clip_types"], ["stable_diffusion", "krea2", "anima", "qwen_image"])
+        self.assertEqual(ch["vaes"], ["vae-ft-mse.safetensors", "qwen_image_vae.safetensors"])
+        self.assertIn("mock.safetensors", ch["checkpoints"])      # 老的仍然有
+        self.assertEqual(ch["loras"], collect_options(OBJECT_INFO, "lora_name"))   # 两类 LoRA 加载器同名列表不重复
+
+    def test_extract_choices_empty_is_safe(self):
+        ch = wf.extract_choices(None)
+        for k in ("checkpoints", "unets", "loras", "samplers", "schedulers", "clip_models", "clip_types", "vaes"):
+            self.assertEqual(ch[k], [], k)
+        self.assertEqual(ch["unet_loaders"], {})
+
+    def test_normalize_unet_plan(self):
+        p = wf.normalize_plan(self._unet_plan(), self.choices)
+        self.assertEqual(p["kind"], "unet")
+        self.assertEqual(p["checkpoint"], "")
+        self.assertEqual(p["unet"], "krea2-turbo-Q4.gguf")
+        self.assertEqual(p["clip_name"], "qwen3vl_4b_fp8.safetensors")
+        self.assertEqual(p["clip_type"], "krea2")
+        self.assertEqual(p["vae_name"], "qwen_image_vae.safetensors")
+
+    def test_normalize_unet_wrong_type_is_guessed_from_name(self):
+        p = wf.normalize_plan(self._unet_plan(clip_type="no-such-type"), self.choices)
+        self.assertEqual(p["clip_type"], "krea2")              # 名字带 krea → krea2
+        p = wf.normalize_plan(self._unet_plan(unet="anima-base-v1.0.safetensors", clip_type="", clip_name="nope.safetensors"), self.choices)
+        self.assertEqual(p["unet"], "anima-base-v1.0.safetensors")
+        self.assertEqual(p["clip_type"], "anima")              # 名字带 anima → anima
+        self.assertEqual(p["clip_name"], "clip_l.safetensors")  # 不存在的文本编码器 → 退回列表第一个
+
+    def test_normalize_unet_without_clip_or_vae_raises(self):
+        no_clip = dict(self.choices, clip_models=[])
+        with self.assertRaises(wf.WorkflowError) as cm:
+            wf.normalize_plan(self._unet_plan(), no_clip)
+        self.assertIn("文本编码器", str(cm.exception))
+        no_vae = dict(self.choices, vaes=[])
+        with self.assertRaises(wf.WorkflowError) as cm:
+            wf.normalize_plan(self._unet_plan(), no_vae)
+        self.assertIn("VAE", str(cm.exception))
+
+    def test_normalize_without_any_model_raises(self):
+        none = {"checkpoints": [], "unets": [], "loras": [], "samplers": ["euler"], "schedulers": ["normal"]}
+        with self.assertRaises(wf.WorkflowError) as cm:
+            wf.normalize_plan({"checkpoint": "x.safetensors"}, none)
+        self.assertIn("Checkpoint 或 UNET", str(cm.exception))
+
+    def test_kind_fallbacks(self):
+        # 只有 UNET 的机器：没写 kind 的旧方案 / 写了 checkpoint 但 ckpt 不存在 → 走 unet
+        only_unet = dict(self.choices, checkpoints=[])
+        p = wf.normalize_plan({"unet": "krea2-turbo-Q4.gguf", "clip_type": "krea2", "clip_name": "qwen3vl_4b_fp8.safetensors",
+                               "vae_name": "qwen_image_vae.safetensors", "sampler_name": "euler", "scheduler": "normal"}, only_unet)
+        self.assertEqual(p["kind"], "unet")
+        p = wf.normalize_plan({"kind": "checkpoint", "checkpoint": "whatever.safetensors"}, only_unet)
+        self.assertEqual(p["kind"], "unet")
+        # 只有 Checkpoint 的机器：要求 unet 但没有 → 退回 checkpoint
+        only_ck = dict(self.choices, unets=[], unet_loaders={})
+        p = wf.normalize_plan(self._unet_plan(), only_ck)
+        self.assertEqual(p["kind"], "checkpoint")
+        self.assertEqual(p["checkpoint"], "mock.safetensors")
+        self.assertEqual(p["unet"], "")
+
+    def test_build_unet_workflow_plain(self):
+        api, p = wf.build_plan_workflow(self._unet_plan(), self.choices)
+        classes = sorted(n["class_type"] for n in api.values())
+        self.assertEqual(classes, sorted(["UnetLoaderGGUF", "CLIPLoader", "CLIPTextEncode", "CLIPTextEncode",
+                                           "VAELoader", "EmptyLatentImage", "KSampler", "VAEDecode", "SaveImage"]))
+        unet = next(n for n in api.values() if n["class_type"] == "UnetLoaderGGUF")
+        clip_loader = next(n for n in api.values() if n["class_type"] == "CLIPLoader")
+        vae_loader = next(n for n in api.values() if n["class_type"] == "VAELoader")
+        ks = next(n for n in api.values() if n["class_type"] == "KSampler")
+        pos = next(n for n in api.values() if n["class_type"] == "CLIPTextEncode" and n["inputs"]["text"] == "1girl, rainy neon street")
+        dec = next(n for n in api.values() if n["class_type"] == "VAEDecode")
+        self.assertEqual(unet["inputs"], {"unet_name": "krea2-turbo-Q4.gguf"})
+        self.assertEqual(clip_loader["inputs"], {"clip_name": "qwen3vl_4b_fp8.safetensors", "type": "krea2"})
+        self.assertEqual(vae_loader["inputs"], {"vae_name": "qwen_image_vae.safetensors"})
+        self.assertEqual(ks["inputs"]["model"], [id_of(api, unet), 0])
+        self.assertEqual(ks["inputs"]["steps"], 12)
+        self.assertEqual(ks["inputs"]["cfg"], 1.0)
+        self.assertEqual(pos["inputs"]["clip"], [id_of(api, clip_loader), 0])
+        self.assertEqual(dec["inputs"]["vae"], [id_of(api, vae_loader), 0])
+        self.assertFalse(any(n["class_type"] in ("CheckpointLoaderSimple", "LoraLoader") for n in api.values()))
+        self.assertEqual(wf.validate_api(api, OBJECT_INFO), [])
+        info = wf.analyze(api)                     # 出图引擎仍能分析、注入提示词/种子
+        self.assertEqual(info.checkpoints, [])
+        self.assertIsNotNone(info.positive)
+        self.assertEqual(wf.get_prompt(api, info, "positive"), "1girl, rainy neon street")
+        self.assertEqual(wf.set_seed(api, info, 4242), 1)
+        self.assertEqual([x["class_type"] for x in api.values()][-1], "SaveImage")
+
+    def test_build_unet_workflow_with_loras_and_hires(self):
+        plan = self._unet_plan(loras=[{"name": "detail.safetensors", "strength": 0.6}, {"name": "mock_lora.safetensors", "strength": 5}],
+                               hires={"scale": 1.5, "denoise": 0.4, "steps": 10})
+        api, p = wf.build_plan_workflow(plan, self.choices)
+        classes = [n["class_type"] for n in api.values()]
+        self.assertEqual(classes.count("LoraLoaderModelOnly"), 2)
+        self.assertEqual(classes.count("LoraLoader"), 0)
+        self.assertEqual(classes.count("KSampler"), 2)
+        self.assertEqual(classes.count("LatentUpscaleBy"), 1)
+        unet = next(n for n in api.values() if n["class_type"] == "UnetLoaderGGUF")
+        l1 = next(n for n in api.values() if n["class_type"] == "LoraLoaderModelOnly" and n["inputs"]["lora_name"] == "detail.safetensors")
+        l2 = next(n for n in api.values() if n["class_type"] == "LoraLoaderModelOnly" and n["inputs"]["lora_name"] == "mock_lora.safetensors")
+        self.assertEqual(l1["inputs"]["model"], [id_of(api, unet), 0])
+        self.assertEqual(l1["inputs"]["strength_model"], 0.6)
+        self.assertNotIn("strength_clip", l1["inputs"])
+        self.assertEqual(l2["inputs"]["model"], [id_of(api, l1), 0])
+        self.assertEqual(l2["inputs"]["strength_model"], 2.0)       # 夹到上限
+        ks1 = next(n for n in api.values() if n["class_type"] == "KSampler" and n["inputs"]["denoise"] == 1.0)
+        ks2 = next(n for n in api.values() if n["class_type"] == "KSampler" and n["inputs"]["denoise"] == 0.4)
+        self.assertEqual(ks1["inputs"]["model"], [id_of(api, l2), 0])
+        self.assertEqual(ks2["inputs"]["model"], [id_of(api, l2), 0])
+        self.assertEqual(ks2["inputs"]["steps"], 10)
+        info = wf.analyze(api)
+        self.assertEqual([t["name"] for t in info.lora_targets], ["detail.safetensors", "mock_lora.safetensors"])
+        self.assertEqual(info.lora_targets[0]["strength_keys"], ["strength_model"])
+        self.assertEqual(wf.validate_api(api, OBJECT_INFO), [])
+
+    def test_plan_workflow_unet_roundtrip_tells_ai_about_unet_clip_vae(self):
+        self.api.state.push("```json\n" + json.dumps(self._unet_plan(), ensure_ascii=False) + "\n```")
+        api, p, title = ai_core.plan_workflow(ai_cfg(self.api.url), "用 Krea2 的 GGUF 搭一套雨夜少女，低 CFG", self.choices)
+        self.assertEqual(title, "Krea2 雨夜")
+        self.assertEqual(p["kind"], "unet")
+        self.assertEqual(wf.validate_api(api, OBJECT_INFO), [])
+        sys_prompt = self.api.state.requests[0]["body"]["messages"][0]["content"]
+        for needle in ("可用 UNET / GGUF", "krea2-turbo-Q4.gguf", "可用文本编码器", "qwen3vl_4b_fp8.safetensors",
+                       "可用 CLIP 类型", "krea2", "可用 VAE", "qwen_image_vae.safetensors", "kind"):
+            self.assertIn(needle, sys_prompt)
+
+    def test_plan_workflow_refuses_when_no_models_at_all(self):
+        none = {"checkpoints": [], "unets": [], "loras": [], "samplers": ["euler"], "schedulers": ["normal"]}
+        with self.assertRaises(ai_core.AIError) as cm:
+            ai_core.plan_workflow(ai_cfg(self.api.url), "随便", none)
+        self.assertIn("UNET", str(cm.exception))
+        self.assertEqual(self.api.state.requests, [])       # 没发请求
+
+    def test_plan_text_mentions_unet_chain(self):
+        _, p = wf.build_plan_workflow(self._unet_plan(), self.choices)
+        text = wf.plan_text(p)
+        for needle in ("krea2-turbo-Q4.gguf", "UNET / GGUF", "qwen3vl_4b_fp8.safetensors", "krea2", "qwen_image_vae.safetensors", "cfg" if False else "CFG：1.0"):
             self.assertIn(needle, text)
 
 

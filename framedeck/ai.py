@@ -289,13 +289,19 @@ JSON 字段说明：
 - title：不超过 20 个字的中文标题
 - positive：英文正向提示词（逗号分隔的 tag / 短语）
 - negative：英文负面提示词
-- checkpoint：必须是「可用 Checkpoint」里的原名之一
+- kind：主模型类型，二选一："checkpoint" 或 "unet"
+  · "checkpoint"：用 Checkpoint 加载器（CheckpointLoaderSimple）。在 checkpoint 字段填「可用 Checkpoint」里的原名之一；unet / clip_name / clip_type / vae_name 一律填空字符串 ""。
+  · "unet"：用 UNET / GGUF 模型（UnetLoaderGGUF 或 UnetLoader）。在 unet 字段填「可用 UNET / GGUF」里的原名之一，checkpoint 填 ""；并且必须从「可用文本编码器（CLIPLoader 的 clip_name）」「可用 CLIP 类型（CLIPLoader 的 type）」「可用 VAE（VAELoader 的 vae_name）」里各选一个填进 clip_name / clip_type / vae_name。
+    文本编码器 / type / VAE 要和所选的 UNET 配套：以「可用 CLIP 类型」列表为准，看文件名与类型名里的系列词是否相同（krea / k2 ↔ krea2、moss ↔ moss_image、minimax ↔ minimax 等）；Anima 这类基于 Qwen 文本编码器的模型通常选 qwen_image；同系列有多个文本编码器时优先选名字里带该系列词的那个；拿不准就选列表里第一个。
+    用户提到 UNET / GGUF / 融合模型 / .gguf 量化文件（例如 Krea2、Anima 的模型），或「可用 UNET / GGUF」里有明显符合需求的模型时，就选 "unet"。
+- checkpoint / unet / clip_name / clip_type / vae_name：见 kind
 - width、height：512~2048 之间且是 8 的倍数的整数；按画面方向选（竖图高>宽，横图宽>高）
-- steps：10~60 的整数；cfg：1~15 的数
+- steps：10~60 的整数；cfg：1~15 的数（Turbo / 蒸馏类模型如 Krea2 常用低 CFG ≈ 1.0、8~16 步；普通 SDXL 模型常用 CFG 5~8、20~30 步）
 - sampler_name、scheduler：必须来自「可用采样器 / 可用调度器」列表
-- loras：数组，元素形如 {"name": "可用 LoRA 原名", "strength": 0.6}（strength 0~1.2）；用户没提 LoRA、或列表里没有合适的，就给 []，绝不能编造
+- loras：数组，元素形如 {"name": "可用 LoRA 原名", "strength": 0.6}（strength 0~1.2）；只能选与本机主模型同一系列的 LoRA（看名字里的系列 / 文件夹前缀，例如 ANIMA\\ 开头的是 Anima 用的、K2\\ 开头的是 Krea 2 用的）；用户没提 LoRA、或列表里没有合适的，就给 []，绝不能编造
 - hires：用户要「高清修复 / 放大 / 更精细」时给 {"scale": 1.2~2.5, "denoise": 0.2~0.6, "steps": 8~30, "upscale_method": "bicubic"}；不需要就给 null
 
+注意：本程序拼的是单文本编码器链路；需要双文本编码器的模型（DualCLIPLoader 一类）不在支持范围，不要为了搭 "unet" 方案去选它们。
 只输出这个 JSON 对象本身。"""
 
 
@@ -314,8 +320,14 @@ def plan_workflow(ai: dict, idea: str, choices: dict, base: dict | None = None) 
     if not idea:
         raise AIError("先写一句你想要什么样的工作流")
     ch = choices or {}
+    if not (ch.get("checkpoints") or ch.get("unets")):
+        raise AIError("这台 ComfyUI 没有可用的 Checkpoint 或 UNET / GGUF 模型，搭不了工作流")
     sys = _PLAN_SYS + "\n\n本机可用选项：\n" + "\n".join([
         _options_line("可用 Checkpoint", ch.get("checkpoints") or []),
+        _options_line("可用 UNET / GGUF", ch.get("unets") or []),
+        _options_line("可用文本编码器（CLIPLoader 的 clip_name）", ch.get("clip_models") or []),
+        _options_line("可用 CLIP 类型（CLIPLoader 的 type）", ch.get("clip_types") or []),
+        _options_line("可用 VAE（VAELoader 的 vae_name）", ch.get("vaes") or []),
         _options_line("可用 LoRA", ch.get("loras") or []),
         _options_line("可用采样器", ch.get("samplers") or []),
         _options_line("可用调度器", ch.get("schedulers") or []),

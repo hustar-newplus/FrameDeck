@@ -1296,8 +1296,17 @@ class MainWindow(QMainWindow):
             return
         if not self._ai_ready("AI 搭工作流"):
             return
-        if not self.object_info or not (self.choices.get("checkpoints") or []):
+        if not self.object_info:
             QMessageBox.warning(self, "先连上 ComfyUI", "AI 搭工作流要知道这台机器上有哪些模型、LoRA 和采样器。\n请先启动 ComfyUI，等左上角显示「已连接」后再试。")
+            return
+        ch = self.choices or {}
+        if not (ch.get("checkpoints") or ch.get("unets")):
+            QMessageBox.information(
+                self, "没有可用的主模型",
+                "连上 ComfyUI 了，但这台机器上既没有 Checkpoint 也没有 UNET / GGUF 模型可用。\n"
+                "（CheckpointLoaderSimple 的 ckpt_name、UnetLoader / UnetLoaderGGUF 的 unet_name 下拉都是空的）\n"
+                "装好模型、重启 ComfyUI 后再试；当前可用什么也可以在「模型清单」里看。",
+            )
             return
         ai_cfg = ai_core.ai_config(self.settings)
         dlg = AIWorkflowDialog(ai_cfg, self.choices, self._builtin_base(), self)
@@ -1495,7 +1504,8 @@ class MainWindow(QMainWindow):
                     try:
                         self.choices = wf.extract_choices(self.object_info)
                     except Exception:  # noqa: BLE001
-                        self.choices = {"checkpoints": [], "loras": [], "samplers": [], "schedulers": []}
+                        self.choices = {"checkpoints": [], "unets": [], "unet_loaders": {}, "loras": [], "samplers": [],
+                                        "schedulers": [], "clip_models": [], "clip_types": [], "vaes": []}
                     self._consider_template()
             elif kind == "card":
                 w = self.card_widgets.get(str(payload))

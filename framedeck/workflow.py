@@ -10,7 +10,8 @@ import copy
 import json
 from typing import Any
 
-from .comfy_client import collect_options, node_input_info, spec_is_widget, spec_options
+from . import catalog as catalog_core
+from .comfy_client import _flatten_options, collect_options, node_input_info, spec_is_widget, spec_options
 
 INPUT_IMAGE_EXTS = (".png", ".webp", ".jpg", ".jpeg", ".bmp")
 
@@ -420,12 +421,60 @@ def validate_api(api: dict, object_info: dict | None) -> list[str]:
     return problems
 
 
+def _collect_loader_map(object_info: dict | None, want_class, input_names: tuple[str, ...]) -> dict[str, dict]:
+    """把「某个加载器类 × 某个输入名」的下拉选项收成 {名字: {"class_type": 类名, "input": 输入名}}（首次出现为准）。"""
+    out: dict[str, dict] = {}
+    for cname, nd in (object_info or {}).items():
+        if not isinstance(nd, dict) or not want_class(str(cname)):
+            continue
+        inp = nd.get("input") or {}
+        for section in ("required", "optional"):
+            for iname, spec in (inp.get(section) or {}).items():
+                if str(iname) not in input_names:
+                    continue
+                for o in _flatten_options(spec):
+                    if o not in out:
+                        out[o] = {"class_type": str(cname), "input": str(iname)}
+    return out
+
+
 def extract_choices(object_info: dict | None) -> dict:
+    """从本机 /object_info 里收出 AI 搭工作流能用到的全部候选（与「模型清单」同一套识别规则）。
+
+    checkpoints / unets / unet_loaders / loras / samplers / schedulers / clip_models / clip_types / vaes
+    """
+    oi = object_info if isinstance(object_info, dict) else {}
+    ckpts: list[str] = []
+    unets: list[str] = []
+    clips: list[str] = []
+    clip_types: list[str] = []
+    vaes: list[str] = []
+    if oi:
+        try:
+            cat = catalog_core.build_catalog(oi)
+            unets = [m["name"] for m in cat.get("models", []) if m.get("kind") == "unet"]
+            # Checkpoint 只收真正的生图模型：depth_anything / gmflow 这类 .pth 辅助权重不算（模型清单里也单列了）
+            ckpts = [m["name"] for m in cat.get("models", []) if m.get("kind") == "checkpoint"]
+            ex = cat.get("extras") or {}
+            clips = [str(x) for x in (ex.get("clips") or [])]
+            clip_types = [str(x) for x in (ex.get("clip_types") or [])]
+            vaes = [str(x) for x in (ex.get("vaes") or [])]
+        except Exception:  # noqa: BLE001
+            ckpts, unets, clips, clip_types, vaes = [], [], [], [], []
+        loaders = _collect_loader_map(oi, catalog_core._is_unet_loader, ("unet_name", "model_name", "unet_name_gguf"))
+        unet_loaders = {k: v for k, v in loaders.items() if k in unets}
+    else:
+        unet_loaders = {}
     return {
-        "checkpoints": collect_options(object_info, "ckpt_name"),
-        "loras": collect_options(object_info, "lora_name"),
-        "samplers": collect_options(object_info, "sampler_name"),
-        "schedulers": collect_options(object_info, "scheduler"),
+        "checkpoints": ckpts if oi else [],
+        "unets": unets,
+        "unet_loaders": unet_loaders,
+        "loras": collect_options(oi, "lora_name"),
+        "samplers": collect_options(oi, "sampler_name"),
+        "schedulers": collect_options(oi, "scheduler"),
+        "clip_models": clips,
+        "clip_types": clip_types,
+        "vaes": vaes,
     }
 
 
@@ -449,23 +498,106 @@ def _num(v, lo, hi, typ):
     return max(lo, min(hi, x))
 
 
+def _pick_from(val, avail: list[str], *fallbacks) -> str:
+    """从候选列表里挑：先看 val，再依次看 fallbacks，最后退到列表第一个；候选为空返回 ""。"""
+    for x in (val, *fallbacks):
+        s = str(x or "").strip()
+        if s and s in avail:
+            return s
+    return avail[0] if avail else ""
+
+
 def normalize_plan(plan: dict, choices: dict, base: dict | None = None) -> dict:
-    """规整 AI 给的方案：本机没有的模型/LoRA 不硬塞，数值夹到安全范围。"""
+    """规整 AI 给的方案：本机没有的模型/LoRA 不硬塞，数值夹到安全范围。
+
+    主模型两种：kind="checkpoint"（CheckpointLoaderSimple）或 kind="unet"（UnetLoaderGGUF / UnetLoader + CLIPLoader + VAELoader）。
+    不带 kind 的旧方案：谁的名字在清单里就按谁算；都不在时优先 Checkpoint，没有 Checkpoint 才用 UNET。
+    """
     if not isinstance(plan, dict):
         raise WorkflowError("AI 返回的方案不是 JSON 对象")
     ch = choices or {}
     base = base or {}
     ckpts = [str(x) for x in (ch.get("checkpoints") or [])]
+    unets = [str(x) for x in (ch.get("unets") or [])]
     loras_av = [str(x) for x in (ch.get("loras") or [])]
     samplers = [str(x) for x in (ch.get("samplers") or [])]
     schedulers = [str(x) for x in (ch.get("schedulers") or [])]
+    clips_av = [str(x) for x in (ch.get("clip_models") or [])]
+    ctypes_av = [str(x) for x in (ch.get("clip_types") or [])]
+    vaes_av = [str(x) for x in (ch.get("vaes") or [])]
 
-    ckpt = str(plan.get("checkpoint") or "").strip()
-    if ckpt not in ckpts:
-        b = str(base.get("ckpt") or "")
-        ckpt = b if b in ckpts else (ckpts[0] if ckpts else "")
-    if not ckpt:
-        raise WorkflowError("这台 ComfyUI 没有可用的 Checkpoint，搭不了工作流")
+    pck = str(plan.get("checkpoint") or "").strip()
+    punet = str(plan.get("unet") or "").strip()
+    kind = str(plan.get("kind") or "").strip().lower()
+    if kind not in ("checkpoint", "unet"):
+        kind = ""
+    if not kind:
+        if punet and punet in unets:
+            kind = "unet"
+        elif pck and pck in ckpts:
+            kind = "checkpoint"
+        elif str(base.get("kind") or "") == "unet" and unets:
+            kind = "unet"
+        elif ckpts:
+            kind = "checkpoint"
+        elif unets:
+            kind = "unet"
+        else:
+            raise WorkflowError("这台 ComfyUI 没有可用的 Checkpoint 或 UNET / GGUF 模型，搭不了工作流")
+    if kind == "unet" and not unets:
+        if ckpts:
+            kind = "checkpoint"          # 本机没有 UNET 模型：退回 Checkpoint 方案
+        else:
+            raise WorkflowError("这台 ComfyUI 没有可用的 UNET / GGUF 模型（也没有 Checkpoint），搭不了工作流")
+    if kind == "checkpoint" and not ckpts:
+        if unets:
+            kind = "unet"
+        else:
+            raise WorkflowError("这台 ComfyUI 没有可用的 Checkpoint 或 UNET / GGUF 模型，搭不了工作流")
+
+    checkpoint = unet = clip_name = clip_type = vae_name = ""
+    if kind == "unet":
+        unet = _pick_from(punet, unets, str(base.get("unet") or ""))
+        clip_name = _pick_from(plan.get("clip_name"), clips_av, str(base.get("clip_name") or ""))
+        if not clip_name:
+            raise WorkflowError("这台 ComfyUI 没有可用的文本编码器（CLIPLoader 的 clip_name 列表为空），搭不了 UNET / GGUF 工作流")
+        hint = (unet + " " + clip_name + " " + str(plan.get("clip_type") or "")).lower()
+        # AI 没给 / 给错了 type 时，按模型名与文本编码器名就近猜（一串候选，取本机列表里第一个存在的）
+        # 例如：krea / k2 → krea2；anima 的文本编码器是 qwen → anima（若有该 type）否则 qwen_image；moss → moss_image …
+        guessed: list[str] = []
+        for keys, cands in (
+            (("krea", "k2"), ("krea2",)),
+            (("anima",), ("anima", "qwen_image", "qwen")),
+            (("moss",), ("moss_image", "moss")),
+            (("minimax",), ("minimax",)),
+            (("flux",), ("flux3", "flux2", "flux")),
+            (("qwen",), ("qwen_image", "qwen")),
+            (("hunyuan",), ("hunyuan_image", "hunyuan_video", "hunyuan")),
+            (("wan",), ("wan",)),
+            (("chroma",), ("chroma",)),
+            (("hidream",), ("hidream",)),
+            (("lumina",), ("lumina2",)),
+            (("sd3",), ("sd3",)),
+            (("pixart",), ("pixart",)),
+            (("cosmos",), ("cosmos",)),
+            (("ltx",), ("ltxv",)),
+        ):
+            if any(k in hint for k in keys):
+                guessed.extend(cands)
+        ordered: list[str] = []
+        for cand in (str(plan.get("clip_type") or "").strip().lower(), str(base.get("clip_type") or "").strip().lower(), *guessed):
+            if cand and cand in ctypes_av and cand not in ordered:
+                ordered.append(cand)
+        clip_type = ordered[0] if ordered else ""
+        if not clip_type:
+            clip_type = ctypes_av[0] if ctypes_av else ""
+        if not clip_type:
+            raise WorkflowError("这台 ComfyUI 的 CLIPLoader 没有可选的 type（或没装 CLIPLoader 节点），搭不了 UNET / GGUF 工作流")
+        vae_name = _pick_from(plan.get("vae_name"), vaes_av, str(base.get("vae_name") or ""))
+        if not vae_name:
+            raise WorkflowError("这台 ComfyUI 没有可用的 VAE（VAELoader 的 vae_name 列表为空），搭不了 UNET / GGUF 工作流")
+    else:
+        checkpoint = _pick_from(pck, ckpts, str(base.get("ckpt") or ""))
 
     width = _num(plan.get("width", base.get("width", 1024)), 256, 4096, int) or 1024
     height = _num(plan.get("height", base.get("height", 1024)), 256, 4096, int) or 1024
@@ -525,7 +657,9 @@ def normalize_plan(plan: dict, choices: dict, base: dict | None = None) -> dict:
 
     title = " ".join(str(plan.get("title") or "AI 方案").split())[:40] or "AI 方案"
     return {
-        "title": title, "checkpoint": ckpt, "width": width, "height": height, "steps": steps, "cfg": cfg,
+        "title": title, "kind": kind, "checkpoint": checkpoint, "unet": unet,
+        "clip_name": clip_name, "clip_type": clip_type, "vae_name": vae_name,
+        "width": width, "height": height, "steps": steps, "cfg": cfg,
         "sampler_name": sampler, "scheduler": scheduler,
         "positive": str(plan.get("positive") or "").strip(),
         "negative": str(plan.get("negative") or "").strip(),
@@ -536,9 +670,13 @@ def normalize_plan(plan: dict, choices: dict, base: dict | None = None) -> dict:
 def build_plan_workflow(plan: dict, choices: dict, base: dict | None = None) -> tuple[dict, dict]:
     """由方案拼出 API 工作流。返回 (api, 规整后的方案)。
 
-    链路：CheckpointLoaderSimple →（LoraLoader 链）→ CLIPTextEncode ×2 / KSampler
-          → [LatentUpscaleBy → 第二次 KSampler] → VAEDecode → SaveImage
-    只用 ComfyUI 自带节点（三个都是核心节点），不依赖任何自定义节点。
+    主模型两种：
+      * kind="checkpoint"：CheckpointLoaderSimple →（LoraLoader 链）→ CLIPTextEncode ×2 / KSampler
+                          → [LatentUpscaleBy → 第二次 KSampler] → VAEDecode(vae 用 Checkpoint 自带的) → SaveImage
+      * kind="unet"：UnetLoaderGGUF / UnetLoader →（LoraLoaderModelOnly 链）→ KSampler；
+                    CLIPLoader(clip_name, type) → CLIPTextEncode ×2；VAELoader(vae_name) → VAEDecode
+                    → [LatentUpscaleBy → 第二次 KSampler] → SaveImage
+    除 UNET 加载器外只用 ComfyUI 自带核心节点。
     """
     p = normalize_plan(plan, choices, base)
     nodes: dict[str, dict] = {}
@@ -550,16 +688,33 @@ def build_plan_workflow(plan: dict, choices: dict, base: dict | None = None) -> 
         nodes[nid] = {"class_type": class_type, "inputs": inputs, "_meta": {"title": title}}
         return nid
 
-    ck = add("CheckpointLoaderSimple", "加载模型", ckpt_name=p["checkpoint"])
-    model: list = [ck, 0]
-    clip: list = [ck, 1]
-    for i, lo in enumerate(p["loras"], start=1):
-        lid = add("LoraLoader", f"LoRA {i} · {lo['name']}",
-                  lora_name=lo["name"], strength_model=lo["strength"], strength_clip=lo["strength"],
-                  model=model, clip=clip)
-        model, clip = [lid, 0], [lid, 1]
-    pos = add("CLIPTextEncode", "正面提示词", text=p["positive"] or " ", clip=clip)
-    neg = add("CLIPTextEncode", "负面提示词", text=p["negative"] or "", clip=clip)
+    if p["kind"] == "unet":
+        loader_info = ((choices or {}).get("unet_loaders") or {}).get(p["unet"]) or {}
+        loader_cls = str(loader_info.get("class_type") or "UnetLoaderGGUF")
+        name_input = str(loader_info.get("input") or "unet_name")
+        ck = add(loader_cls, "加载模型（UNET / GGUF）", **{name_input: p["unet"]})
+        model: list = [ck, 0]
+        for i, lo in enumerate(p["loras"], start=1):
+            lid = add("LoraLoaderModelOnly", f"LoRA {i} · {lo['name']}",
+                      lora_name=lo["name"], strength_model=lo["strength"], model=model)
+            model = [lid, 0]
+        cl = add("CLIPLoader", "加载文本编码器", clip_name=p["clip_name"], type=p["clip_type"])
+        pos = add("CLIPTextEncode", "正面提示词", text=p["positive"] or " ", clip=[cl, 0])
+        neg = add("CLIPTextEncode", "负面提示词", text=p["negative"] or "", clip=[cl, 0])
+        va = add("VAELoader", "加载 VAE", vae_name=p["vae_name"])
+        vae_ref: list = [va, 0]
+    else:
+        ck = add("CheckpointLoaderSimple", "加载模型", ckpt_name=p["checkpoint"])
+        model = [ck, 0]
+        clip_ref: list = [ck, 1]
+        for i, lo in enumerate(p["loras"], start=1):
+            lid = add("LoraLoader", f"LoRA {i} · {lo['name']}",
+                      lora_name=lo["name"], strength_model=lo["strength"], strength_clip=lo["strength"],
+                      model=model, clip=clip_ref)
+            model, clip_ref = [lid, 0], [lid, 1]
+        pos = add("CLIPTextEncode", "正面提示词", text=p["positive"] or " ", clip=clip_ref)
+        neg = add("CLIPTextEncode", "负面提示词", text=p["negative"] or "", clip=clip_ref)
+        vae_ref = [ck, 2]
     lat = add("EmptyLatentImage", "空 Latent（尺寸）", width=p["width"], height=p["height"], batch_size=1)
     first = add("KSampler", "采样器", seed=0, steps=p["steps"], cfg=p["cfg"], sampler_name=p["sampler_name"],
                 scheduler=p["scheduler"], denoise=1.0, model=model, positive=[pos, 0], negative=[neg, 0],
@@ -572,7 +727,7 @@ def build_plan_workflow(plan: dict, choices: dict, base: dict | None = None) -> 
         last = add("KSampler", f"高清修复（{h['steps']} 步 · 重绘 {h['denoise']}）", seed=0, steps=h["steps"], cfg=p["cfg"],
                    sampler_name=p["sampler_name"], scheduler=p["scheduler"], denoise=h["denoise"], model=model,
                    positive=[pos, 0], negative=[neg, 0], latent_image=[up, 0])
-    dec = add("VAEDecode", "VAE 解码", samples=[last, 0], vae=[ck, 2])
+    dec = add("VAEDecode", "VAE 解码", samples=[last, 0], vae=vae_ref)
     add("SaveImage", "保存图片", images=[dec, 0], filename_prefix="FrameDeck")
     return nodes, p
 
@@ -580,7 +735,11 @@ def build_plan_workflow(plan: dict, choices: dict, base: dict | None = None) -> 
 def plan_text(p: dict) -> str:
     """把规整后的方案写成给人看的一段话（对话框里展示）。"""
     lines = [f"标题：{p.get('title') or 'AI 方案'}"]
-    lines.append(f"模型：{p.get('checkpoint')}    采样器：{p.get('sampler_name')} / {p.get('scheduler')}")
+    if p.get("kind") == "unet":
+        lines.append(f"模型：{p.get('unet')}（UNET / GGUF）    采样器：{p.get('sampler_name')} / {p.get('scheduler')}")
+        lines.append(f"文本编码器：{p.get('clip_name')}（CLIPLoader type = {p.get('clip_type')}）    VAE：{p.get('vae_name')}")
+    else:
+        lines.append(f"模型：{p.get('checkpoint')}    采样器：{p.get('sampler_name')} / {p.get('scheduler')}")
     lines.append(f"尺寸：{p.get('width')} × {p.get('height')}    步数：{p.get('steps')}    CFG：{p.get('cfg')}")
     loras = p.get("loras") or []
     if loras:

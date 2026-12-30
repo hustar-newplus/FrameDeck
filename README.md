@@ -35,7 +35,7 @@
 - **载入自己的工作流**：API 格式 JSON（「导出(API)」）和界面格式 JSON（Save 出来的）都认；需要是文生图类（采样器带 positive / negative / seed），自动识别提示词节点、种子目标、LoRA 节点、宽高/步数/CFG、保存节点。对不上当前 ComfyUI 时会在模板栏标红提示并拒绝开始。
 - **统一 AI 接口（填一次，三处共用）**：设置 → AI 接口填一组 OpenAI 兼容的地址 / Key / 模型（DeepSeek、OpenAI 官方，或本机 Ollama / LM Studio 免 Key），AI 写词、AI 搭工作流都用它；翻译在勾了「保险开关」时才用它（不勾就只用词典 + 免费在线引擎，不花额度）。没配也完全能用：翻译退到词典 + 免费在线引擎，写词 / 搭工作流按钮会引导你去配置。
 - **✨ AI 写词**：输入框上方点「✨ AI 写词」→ 用一句中文说想画什么（可加补充要求、选条数 1–12）→ AI 写成英文 tag / 短语，一行一条 → 看一眼、随手改 → 「填入输入框」→ 照常「＋ 添加到任务台」批量出图。
-- **✨ AI 搭工作流**：模板栏点「✨ AI 搭工作流…」→ 用中文描述需求（如"竖构图写实人像，加细节 LoRA 强度 0.6，再做 1.5 倍高清修复"）→ AI 只从**这台 ComfyUI 实际可用的** Checkpoint / LoRA / 采样器 / 调度器里挑，拼成一套仅用核心节点的 API 工作流：`CheckpointLoaderSimple →（LoraLoader 链）→ CLIPTextEncode ×2 / KSampler →（可选 LatentUpscaleBy + 第二次 KSampler）→ VAEDecode → SaveImage`。本机没有的 LoRA 会被忽略并提示，越界数值自动夹回安全范围；确认「应用为工作流模板」后直接开生成。
+- **✨ AI 搭工作流（1.7：支持 UNET / GGUF）**：模板栏点「✨ AI 搭工作流…」→ 用中文描述需求（如"竖构图写实人像，加细节 LoRA 强度 0.6，再做 1.5 倍高清修复"或"用 Krea2 的 GGUF 搭一套雨夜少女"）→ AI 只从**这台 ComfyUI 实际可用的** Checkpoint、UNET / GGUF、文本编码器（CLIPLoader）、CLIPLoader type、VAE、LoRA、采样器、调度器里挑，拼成 API 工作流：Checkpoint 链 `CheckpointLoaderSimple →（LoraLoader 链）→ CLIPTextEncode ×2 / KSampler → … → VAEDecode → SaveImage`；UNET / GGUF 链 `UnetLoaderGGUF / UNETLoader →（LoraLoaderModelOnly 链）→ KSampler`，`CLIPLoader(clip_name, type) → CLIPTextEncode ×2`、`VAELoader(vae_name) → VAEDecode`；两条都可选 `LatentUpscaleBy + 第二次 KSampler` 高清修复。本机没有的模型 / LoRA 会被忽略并提示，越界数值自动夹回安全范围；确认「应用为工作流模板」后直接开生成。
 - **提示词中文对照（可选，英文 → 中文）**：出图时把你写的英文提示词翻成中文，以「中文对照（仅供查看，不会提交给 ComfyUI）：…」显示在卡片原文下面；改了英文原文，旧译文自动清掉。译文只影响显示，提交给 ComfyUI 的始终是英文原文。引擎：离线常用 tag 词典 → 若勾了「保险开关」再走统一 AI 接口 → 免费在线引擎（MyMemory → Google → 有道）；`<lora:…>`、`embedding:` 等写法原样保留；全部失败就不显示译文，照常出图。
 - **可视化**：大图预览（缩放保持比例）、◀ ▶ 逐张翻看、缩略条、**A/B 并排对比**（各带下拉任选两张）。
 - **生成轨迹**：每出一张就追加一条（卡号 · 张序号 · 种子 · 文件名），点轨迹即切预览，可打开图片 / 所在文件夹 / 输出目录。
@@ -153,6 +153,13 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 - 首选 **API 格式**（ComfyUI 界面：⚙ → 导出(API)）；界面格式（`Save` 保存的、`user\default\workflows\*.json` 那种带 `nodes`/`links` 的）**连上 ComfyUI 后会自动用它的 `/object_info` 节点定义转成 API**。1.2.1 修了一个 bug：之前载入时漏传了节点定义，界面版工作流不管连没连上都报「需要先连上 ComfyUI 拿到节点定义才能自动转换」。没连上时现在会明说「等标题栏圆点变绿后再载入一次」。
 - 已实测：`UnetLoaderGGUF`（GGUF 模型）+ `CLIPLoader`（qwen3vl / krea2 类型）+ 多个 `LoraLoaderModelOnly` + `KSampler` → `VAEDecode` → `SaveImage` 这种 Krea2 链路能正确转换，4 个 LoRA 与强度都会被列出；这种链路没有 CheckpointLoader，摘要里「模型」一栏显示 `—` 属正常。
 - 需要是**文生图类**：采样器节点（`KSampler` / `SamplerCustom` 等）要有 `positive`、`negative` 和 `seed`/`noise_seed`，且正面/负面都能顺着连线找到带 `text` 的编码节点（支持 `text_g`/`text_l`）。
+- **AI 搭工作流的两条链路（1.7 新增 UNET / GGUF 分支）**：
+  - 候选来源：`extract_choices()` 现在从 `/object_info` 收集 `checkpoints`（已剔除 depth_anything / gmflow 这类 .pth 辅助权重）、`unets`（UnetLoader / UnetLoaderGGUF 等，记录各自的加载器类与输入名）、`clip_models`（CLIPLoader 的 clip_name）、`clip_types`（CLIPLoader 的 type）、`vaes`（VAELoader 的 vae_name，已过滤 taesd 别名）、`loras`、`samplers`、`schedulers`，与「模型清单」同一套识别规则。
+  - Checkpoint 链：和以前一样 `CheckpointLoaderSimple → LoraLoader 链 → CLIPTextEncode ×2 / KSampler → … → VAEDecode(vae 用 Checkpoint 自带) → SaveImage`。
+  - UNET / GGUF 链：`UnetLoaderGGUF`（或 `UNETLoader` 等，按模型实际所在加载器）`→ LoraLoaderModelOnly 链（只有 strength_model）→ KSampler`；`CLIPLoader(clip_name, type) → CLIPTextEncode ×2`；`VAELoader(vae_name) → VAEDecode`。高清修复的 `LatentUpscaleBy + 第二次 KSampler` 同样适用。
+  - AI 方案 JSON 多了 `kind`（"checkpoint" | "unet"）、`unet`、`clip_name`、`clip_type`、`vae_name`；不带 `kind` 的旧方案照常可用（谁的名字在清单里就按谁算）。AI 给的 `clip_type` 不在本机列表里 / 为空时，会按模型名与文本编码器名就近猜：krea / k2 → `krea2`；Anima（Qwen 文本编码器）→ `anima`（若本机有该 type）否则 `qwen_image`；moss → `moss_image`；minimax → `minimax` … 猜不到才用列表第一个。本机只有 UNET 时，写了 checkpoint 的方案会自动改走 UNET；本机没有 UNET 时 `kind: unet` 会退回 Checkpoint 链（有 Checkpoint 的话）。
+  - 只支持「单文本编码器（CLIPLoader） + 单 VAE」的 UNET 链（如 Krea2、Anima）；需要 DualCLIPLoader / TripleCLIPLoader 的 Flux、SD3 等模型不在 AI 搭建范围（手动载入工作流不受影响）；`CLIPLoaderGGUF` 等其它编码器加载器也不会被列入候选。
+  - 顺手修了：`extract_choices` 的 `checkpoints` 不再把 `checkpoints` 目录下的 `.pth/.pt/.bin` 辅助权重当成生图模型列给 AI。
 - 会自动填写：正面、负面、种子（**每个节点的 seed / noise_seed 都会同步**，固定种子时第 k 张 = 种子+k）；保存节点（`SaveImage*` / `PreviewImage` 等）的 `filename_prefix` 改成 `FrameDeck/<run>/<卡号>-<张号>`；`batch_size` 强制为 1（一张一张出，才能逐张显示进度）。
 - 现有 LoRA 节点（`lora_name` + 强度）会被记录，预览里能看到；当前版本的批量矩阵只做「提示词 × 张数」，LoRA 矩阵没做。
 - 不支持自动填词的工作流（如纯图生图）：载入时会明确报错，不会乱写。
@@ -225,7 +232,7 @@ comfyui/
 ├─ tests/
 │  ├─ mock_comfy.py        假 ComfyUI（stdlib http.server，可单独跑）
 │  ├─ test_core.py         52 个单元/集成测试（客户端 / 探测 / 工作流 / 翻译 / 引擎 / 自动分档 / 进度事件 / 绿色目录 / 多窗口槽位）
-│  ├─ test_ai.py           36 个：统一 AI 接口 / 写词 / 搭工作流 / 翻译只供查看 / 端到端（内置假 OpenAI + 假 ComfyUI）
+│  ├─ test_ai.py           48 个：统一 AI 接口 / 写词 / 搭工作流 / 翻译只供查看 / 端到端（内置假 OpenAI + 假 ComfyUI）
 │  └─ test_catalog.py      20 个：模型清单（收集 / 家族归类 / ANIMA 与 Animagine 分族 / 辅助权重与 VAE 过滤 / 搜索与筛选 / 文本清单）
 ├─ _smoke_gui.py           离屏 GUI 冒烟（截图到 docs/screenshots）
 ├─ FrameDeck_Data/         运行时自动生成的数据目录（settings / drafts / results）
@@ -237,7 +244,7 @@ comfyui/
 ```bash
 cd comfyui
 python -m unittest tests.test_core          # 52 个测试：客户端/探测/工作流/翻译/引擎/自动分档/进度事件/绿色目录/多窗口（假 ComfyUI，不联网）
-python -m unittest tests.test_ai            # 36 个测试：统一 AI 接口/写词/搭工作流/译文只供查看/端到端（假 OpenAI，不联网、不花钱）
+python -m unittest tests.test_ai            # 48 个测试：统一 AI 接口/写词/搭工作流/译文只供查看/端到端（假 OpenAI，不联网、不花钱）
 python -m unittest tests.test_catalog       # 20 个测试：模型清单（只用构造的 object_info，不连 ComfyUI、不读磁盘）
 python main.py --selftest                   # 无界面自检（带 GUI 主流程，离屏）
 python _smoke_gui.py                         # 离屏走完整界面流程并截图（需要能听 8188 端口；被真 ComfyUI 占着就 FRAMEDECK_SMOKE_PORT=8189，并带 QT_QPA_FONTDIR=C:/Windows/Fonts 才有中文字体）
@@ -249,7 +256,7 @@ python tests/mock_comfy.py 8188              # 想手动体验：先起假 Comfy
 ## 已知限制 / 说明
 
 - 自动化测试用的是**内置的 MockComfy + 假 OpenAI 接口**；也在本机真实 ComfyUI 0.43.0 上实测过载入 Krea2 界面版工作流，并用本机 Ollama（qwen3:8b）实测过 AI 写词与 AI 搭工作流。若你的整合包节点名不同，载入时会提示不匹配。AI 写词 / 搭方案的实际质量取决于你填的模型。
-- AI 搭出来的工作流只含 ComfyUI 核心节点、只走 SD/SDXL 风格这一条文生图链路（CheckpointLoaderSimple / LoraLoader / CLIPTextEncode / EmptyLatentImage / KSampler / LatentUpscaleBy / VAEDecode / SaveImage）；Flux、ControlNet、IPAdapter 等需要额外节点的玩法不在其中。
+- AI 搭出来的工作流只用 ComfyUI 核心节点 + `UnetLoaderGGUF`（GGUF 模型加载器，属常见自定义节点）；支持两条文生图链路：Checkpoint 链（CheckpointLoaderSimple / LoraLoader / …）与单编码器 UNET 链（UnetLoaderGGUF / UNETLoader → LoraLoaderModelOnly → KSampler，CLIPLoader → CLIPTextEncode ×2，VAELoader → VAEDecode），都可带 LatentUpscaleBy + 第二次 KSampler 高清修复。需要 DualCLIPLoader / TripleCLIPLoader 等其它结构的模型（Flux、SD3 等）、ControlNet、IPAdapter 等玩法不在 AI 搭建范围（手动载入工作流不受影响）。AI 选 CLIP type / 文本编码器 / VAE 靠提示词里的配套规则，选错了可以在生成的方案里看到并重新生成或手动改。
 - 翻译用的公共免费接口可能时好时坏（失败就不显示那一段的中文对照，不影响出图）；想要稳定可用，就在「设置 → AI 接口」勾上保险开关走统一 AI 接口（本机 Ollama 也可），或勾选 MyMemory / Google / 有道里你能连通的引擎。译文质量随引擎而异，仅供参考。
 - 批量矩阵只做「提示词 × 张数」；AI 方案里的 LoRA 与高清修复是模板级设置（所有卡共用），每张卡单独换 LoRA 的矩阵、图生图参数批量未做（留作后续）。1.4 起每张卡可以单独覆盖输出宽高（见上），但整批仍只能共用同一个工作流模板；同一批里跑两套不同结构的链路不支持。
 - 多窗口是「多个独立进程排队」而不是 GPU 并行：ComfyUI 单队列，先点开始的那一整批先跑完，再轮到下一批；窗口之间不共享任务卡 / 模板（各存各的草稿）。关掉窗口再打开，副窗口的草稿会恢复；副窗口第一次打开时只沿用当时主窗口的 `settings.json`（AI 接口、输出目录、启动脚本等），**不复制** `drafts.json`：任务台和模板从空的开始。
