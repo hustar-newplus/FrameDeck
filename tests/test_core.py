@@ -221,7 +221,7 @@ class TestMeta(unittest.TestCase):
 
     def test_jpeg_exif_usercomment(self):
         from PIL import Image
-        img = Image.fromarray(__import__("numpy").zeros((32, 32, 3), dtype="uint8"))
+        img = Image.new("RGB", (32, 32), (0, 0, 0))   # 只用 Pillow，CI 不需要装 numpy
         ex = img.getexif()
         txt = "a dog in the snow\nNegative prompt: blurry\nSteps: 20, Sampler: Euler, CFG scale: 7, Seed: 1, Size: 512x512"
         ex[0x9286] = b"UNICODE\x00" + txt.encode("utf-16-be")
