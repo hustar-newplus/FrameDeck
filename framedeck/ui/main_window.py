@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from .. import ai as ai_core
+from .. import catalog as catalog_core
 from .. import comfy_client as cc
 from .. import config
 from .. import meta
@@ -61,6 +62,7 @@ from ..tasks import (
 from . import theme
 from .ai_dialogs import AIPromptDialog, AIWorkflowDialog
 from .card_widget import CardWidget
+from .catalog_dialog import ModelCatalogDialog
 from .dialogs import SettingsDialog, TextViewDialog
 from .widgets import DropArea, ScaledImage, repolish
 
@@ -227,6 +229,13 @@ class MainWindow(QMainWindow):
         self.btn_launch.setMenu(self._launch_menu)
         self.btn_launch.setPopupMode(QToolButton.InstantPopup)
         head.addWidget(self.btn_launch)
+        self.btn_catalog = QPushButton("模型清单")
+        self.btn_catalog.setToolTip(
+            "列出这台 ComfyUI 上可用的模型与 LoRA（LoRA 按模型分类，例如 ANIMA、Krea 2、Animagine XL）。\n"
+            "只读节点列表，不下载、不加载任何模型。"
+        )
+        self.btn_catalog.clicked.connect(self._on_catalog)
+        head.addWidget(self.btn_catalog)
         self.btn_settings = QPushButton("设置")
         self.btn_settings.clicked.connect(lambda: self._open_settings(0))
         head.addWidget(self.btn_settings)
@@ -1314,6 +1323,44 @@ class MainWindow(QMainWindow):
         self._say(msg, 10000)
 
     # ============================================================ 设置 / 启动
+    def _on_catalog(self) -> None:
+        """「模型清单」：检索这台 ComfyUI 上可用的模型 / LoRA 并列出（LoRA 按模型分类）。"""
+        oi = self.object_info if self._conn_ok else None
+        if not oi:
+            # 可能只是后台还没探到：现场再试一次
+            url = self.client_url or str(self.settings.get("comfy_url") or "")
+            used = None
+            try:
+                for cand in ([cc.normalize_url(url)] if url else []) + [cc.DEFAULT_URL] + ["http://127.0.0.1:%d" % p for p in cc.DEFAULT_PORTS if p != 8188]:
+                    if cand and cc.ComfyClient(cand).probe(timeout=0.8):
+                        used = cand
+                        break
+            except Exception:  # noqa: BLE001
+                used = None
+            if used:
+                try:
+                    oi = cc.ComfyClient(used, timeout=20).object_info()
+                    self.client_url = used
+                    self.object_info = oi
+                    self.choices = wf.extract_choices(oi)
+                except Exception as e:  # noqa: BLE001
+                    QMessageBox.warning(self, "模型清单", f"连上了 ComfyUI，但读取节点列表失败：\n{e}")
+                    return
+        if not oi:
+            QMessageBox.information(
+                self, "还没连上 ComfyUI",
+                "模型清单是从 ComfyUI 的节点定义里读出来的，所以要先连上它。\n\n"
+                "· 右上角「启动 ComfyUI」或「设置 → 连接与启动」里填好地址；\n"
+                "· 连上之后标题栏圆点变绿，再点一次「模型清单」。",
+            )
+            return
+        try:
+            cat = catalog_core.build_catalog(oi)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "模型清单", f"整理清单时出错：\n{e}")
+            return
+        ModelCatalogDialog(cat, self).exec()
+
     def _open_settings(self, start_tab: int = 0) -> None:
         dlg = SettingsDialog(self.settings, self.choices, self, start_tab=start_tab)
         if dlg.exec() == QDialog.Accepted:

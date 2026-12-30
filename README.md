@@ -1,10 +1,5 @@
 # 画格 FrameDeck · 出图任务台
 
-> ### ⬇️ 下载
-> **[点这里下载最新版 FrameDeck.exe（v1.5.1）](https://github.com/hustar-newplus/FrameDeck/releases/latest)** · 约 50.7 MB · Windows 10 / 11 64 位 · 单文件免安装
->
-> 全部版本与更新说明在 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases)；本版直达：[v1.5.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.5.1)。下载后先核对 SHA256（见发布说明）。
-
 一个给 ComfyUI 用的**不写 JSON 的批量出图台**：左边把提示词一行行贴进去 → 变成一张张任务卡 → 点「开始生成」→ 右边实时看结果，还能 A/B 对比、从生成图里读回提示词。
 
 从 1.1 起内置了一个**统一的 AI 接口**（OpenAI 兼容）：不会写提示词让它写（「✨ AI 写词」），不会搭 LoRA / 高清修复工作流让它搭（「✨ AI 搭工作流」）；另外可以把你写的英文提示词翻成中文显示在卡片上，方便查看——三个功能共用「设置 → AI 接口」里的一套地址 / Key / 模型，填一次就行。
@@ -32,6 +27,7 @@
 - **任务卡**：每条提示词一张卡，张数 1–99、种子随机/固定、负面词三选一（**继承全局负面** / **不用负面** / **自定义负面**）。
 - **每张卡自定义尺寸（1.4 新增）**：任务卡上多了一行「尺寸」——默认「跟随模板」（用当前工作流里的宽高）；选「自定义」后可填宽 × 高（64–8192，自动向下取整到 8 的倍数），**只改这一张卡**。同一批里可以混用不同分辨率（例如 1536×640 的宽幅 + 1024×1024 的方图 + 832×1216 的竖图）。复制卡时会连尺寸一起复制，尺寸随草稿保存。原理：提交时把工作流里带 `width / height / batch_size` 的 latent 节点（如 `EmptyLatentImage`）改成这张卡的宽高（多个这样的节点会一起改）；如果模板把尺寸写在别的自定义节点里（如放大节点的缩放比例），那部分不会变，仍按模板原样。整批仍共用**同一个工作流模板**。
 - **多窗口 / 副窗口（1.5 新增）**：右上角「＋ 新窗口」再开一个独立的副窗口（独立进程，`FrameDeck.exe --slot N`）——它有**自己的任务台、工作流模板、草稿和进度**，草稿 / 设置分别存在 `drafts_N.json` / `settings_N.json`（第一次打开副窗口时**只沿用主窗口的设置**——AI 接口、输出目录、启动脚本这些不用重配；**任务台和模板不继承**，副窗口是一张空台 + 默认内置模板，自己载入要跑的工作流；之后各存各的、互不覆盖）。于是可以：主窗口用 Animagine 那套跑一批，副窗口载入 Krea2 / 2K 链再排一批，**不用来回切模板等前一批出完**。两个窗口都提交给同一个 ComfyUI——它只有一个 GPU 队列，所以先点「开始生成」的那一整批先跑，另一批在后面排队（副窗口进度页会显示「排队中」）。直接再双击一次 exe 也会自动变成副窗口（主窗口还开着的话）；最多同时 8 个窗口（1 主 + 7 副）。副窗口的标题栏和标题左侧会标「副窗口 N」。
+- **模型清单（1.6 新增）**：右上角「模型清单」——从这台 ComfyUI 的节点定义里检索出全部可用的 Checkpoint、UNET / GGUF、LoRA，以及 CLIP 文本编码器、CLIPLoader 支持的类型、VAE，按模型家族列成清单；**LoRA 按模型家族自动分类**（`ANIMA` 文件夹 → ANIMA、`K2` 文件夹 → Krea 2（K2）、根目录的按文件名关键词认），点左边某个家族，右边只列这一家族的 LoRA。带搜索框，可一键「复制清单」或双击复制单个 LoRA 名。只读，不下载、不加载模型。
 - **全局负面**：一次写好，默认拼在所有卡的负面词前面；卡片也可以单独追加额外负面。
 - **自动探测 ComfyUI**：填了地址就探这个地址；留空就依次试 `127.0.0.1` 的 `8188 / 8000 / 8189 / 8080 / 8001 / 8888 / 8190 / 3000`，再不行从本机进程命令行里找 `--port`。**低显存版和标准版不用区分**——它们是同一个 HTTP 服务，只是启动参数不同；连上后标题栏会显示 `ComfyUI 版本 · 显存 · 低显存模式`。
 - **一键启动（可选）**：在设置里填你平时用的「标准版」「低显存版」启动脚本，右上角「启动 ComfyUI」直接选一个拉起，之后自动等它就绪。
@@ -51,12 +47,12 @@
 
 ### 方式一：直接用打包好的 exe
 
-在仓库页面右侧的 **Releases**（或 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases/latest)）里下载 `FrameDeck.exe`，双击运行（自己打包的话在 `dist\FrameDeck.exe`）。用起来后会在 exe 旁边出现一个 `FrameDeck_Data` 文件夹——设置、草稿、翻译缓存、默认出图都在里面，整个文件夹和 exe 一起拷走就是一个完整的绿色版。
+双击 `dist\FrameDeck.exe`。用起来后会在 exe 旁边出现一个 `FrameDeck_Data` 文件夹——设置、草稿、翻译缓存、默认出图都在里面，整个文件夹和 exe 一起拷走就是一个完整的绿色版。
 
 ### 方式二：源码运行
 
 ```bash
-# 在仓库根目录（FrameDeck/）执行
+cd comfyui
 pip install -r requirements.txt     # PySide6-Essentials / requests / Pillow
 python main.py
 ```
@@ -64,7 +60,7 @@ python main.py
 ### 自己打包 exe
 
 ```bash
-# 在仓库根目录（FrameDeck/）执行
+cd comfyui
 pip install pyinstaller
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name FrameDeck --paths . main.py
 icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性标签时必须做，否则 onefile 解包报 "Could not create temporary directory!"
@@ -120,7 +116,7 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
    └─ results/               没填输出目录时的默认出图位置
 ```
 
-- 打包成 exe：就在 `FrameDeck.exe` 旁边。源码运行：就在源码目录（仓库根目录）下。整个文件夹跟 exe 一起挪走，设置和草稿都还在（绿色版）。
+- 打包成 exe：就在 `FrameDeck.exe` 旁边。源码运行：就在 `comfyui/` 目录下。整个文件夹跟 exe 一起挪走，设置和草稿都还在（绿色版）。
 - 旧版本（1.1 及以前）把数据放在 `%APPDATA%\BatchDeck`。1.2 第一次启动时会把它里面的 `settings.json` / `drafts.json` / `translate_cache.json`（以及 `results` 里若还有图）搬到程序目录下，搬完删掉旧目录——不用重配。
 - **1.3 改名（BatchDeck → FrameDeck）**：exe 旁边旧名字的 `BatchDeck_Data` 会在第一次启动时自动整个搬成 `FrameDeck_Data`（含 `results` 里已有的图），旧的删掉；如果 `FrameDeck_Data` 里已经有设置或草稿，则不搬、不覆盖，旧目录原样保留。环境变量也改了名：`FRAMEDECK_DATA_DIR`（旧名 `BATCHDECK_DATA_DIR` 仍然认）。
 - 如果 exe 被放到没有写入权限的位置（例如 `C:\Program Files`），启动时会弹窗说明哪个路径写不进去，并提示把 exe 换到桌面或自己的目录；不会偷偷改回写 C 盘用户目录。
@@ -185,21 +181,36 @@ icacls dist\FrameDeck.exe /setintegritylevel M     # 工作目录带低完整性
 - 1.2.3 修订：云端（非本机地址）的「AI 写提示词」「AI 搭工作流」超时从 75 / 90 秒统一放宽到 **300 秒**——一次生成很多条提示词或高峰期排队时更不容易被误判超时。本机地址仍是写词 420 秒、搭工作流 700 秒；短请求（测试连接等）不变。
 - Key 只保存在本机设置文件里（`<程序目录>\FrameDeck_Data\settings.json`，明文）；写词 / 搭方案时文字会发往你填的接口；翻译只在勾了保险开关时才发往 AI 接口（否则只走词典和勾选的免费在线引擎；本机 Ollama 则不出本机）。
 
+## 模型清单（检索可用模型与 LoRA）
+
+点主界面右上角「**模型清单**」：FrameDeck 现场向 ComfyUI 要一次 `/object_info`（节点定义），从各加载器节点的下拉选项里把「这台机器上实际可用」的东西整理成清单给你看。只读，不下载、不加载、不改任何模型文件。
+
+- **检索哪些节点**：`ckpt_name`（Checkpoint 类，如 CheckpointLoaderSimple）→ **Checkpoint**；`unet_name / model_name`（UnetLoader、UnetLoaderGGUF 等）→ **UNET / GGUF**；`lora_name`（LoraLoader、LoraLoaderModelOnly 等）→ **LoRA**；`clip_name*`（CLIPLoader 等）→ 文本编码器；`vae_name`（VAELoader）→ VAE；`CLIPLoader` 的 `type` 下拉 → CLIPLoader 可用类型。
+- **辅助权重单独放**：`checkpoints` 目录里的 `.pth / .pt / .bin`（例如 depth_anything、gmflow）不是生图 Checkpoint，归到「其他权重（非生图 Checkpoint）」，不算进模型数。VAE 里的 `taesd / taef1 / taesdxl / pixel_space` 这类内置别名会被过滤，只列真正的 VAE 文件（过滤后为空才保留原样）。
+- **LoRA 怎么分类**：
+  1. 先看名字里的**子文件夹**：`ANIMA\xxx.safetensors` → **ANIMA**；`K2\xxx.safetensors` → **Krea 2（K2）**；其它子文件夹（如 `Styles\`）→ 单独成族，标签就是文件夹名；
+  2. 根目录没有文件夹的，按**文件名关键词**认：`illust / illustrious` → Illustrious / NoobAI，`flux` → FLUX，`krea / k2` → Krea 2，`qwen` → Qwen-Image，`pony` → Pony，以及 sdxl / sd15 / sd3 / wan / hunyuan 等（完整表见 `framedeck/catalog.py` 的 `_FAMILIES`）；
+  3. 都认不出的归「其他 / 未分类 LoRA」。
+  - 注意 **ANIMA 与 Animagine XL 是两族**：ANIMA 的 UNET（如 `anima-base-v1.0.safetensors`）和 `ANIMA` 文件夹的 LoRA 归 ANIMA；`animagine-xl-4.0.safetensors` 归 Animagine XL。名字里只有 `anime` 的不会被认成 ANIMA。
+- **模型怎么分族**：按模型名里的品牌词归族——animagine / anima / illustrious / noobai / krea / k2 / flux / qwen / wan / hunyuan / sd15 / sdxl / sd3 / moss / minimax / hidream / chroma / lumina / kolors / z-image / seedream / ernie …（`_FAMILIES`）。**不在表里的新模型也不会被丢掉**：按名字第一个词自动成族（如 `somebrand-x.safetensors` → Somebrand；`moss-*` → MOSS；`minimax-*` → MiniMax）。若某个未登记子文件夹的名字正好等于这个自动族（如 `MOSS\style.safetensors`），会并进同一族。
+- **界面**：左边是按家族分组的树（每个家族后面写着「模型 n · LoRA m」，展开能看到这一族的模型和 `[Checkpoint]` / `[UNET / GGUF]` / `[其他权重]` 标记）；右边是 LoRA 列表——**点左边哪个家族，右边就只显示那一类的 LoRA**，选「全部类别」则全部显示。顶部搜索框按名字片段筛选（同时筛家族名、模型名、LoRA 名；只影响清单显示，不改设置）。底部显示总数；「复制清单」把当前视图（受类别 / 搜索筛选影响）复制成纯文本，双击某个 LoRA 只复制它的名字。
+- **没连上 ComfyUI**：会提示先连上（清单来自节点定义；也可以在弹窗里等它现场重连一次）。
+
 ## 目录结构
 
 ```
-FrameDeck/（仓库根目录）
+comfyui/
 ├─ main.py                 入口（--version / --selftest）
 ├─ requirements.txt
 ├─ README.md
 ├─ framedeck/
-│  ├─ config.py            设置/草稿/路径、窗口槽位、数据目录迁移
-│  ├─ slots.py             多窗口槽位（slot_N.lock 互斥、空闲槽位分配）
+│  ├─ config.py            设置/草稿/路径
 │  ├─ ai.py                统一 AI 接口：chat、写提示词、搭工作流方案
 │  ├─ comfy_client.py      ComfyUI HTTP 客户端、自动探测
 │  ├─ workflow.py          工作流解析（UI/API）、内置模板、校验
 │  ├─ workflow.py 里的方案拼装：normalize_plan / build_plan_workflow / plan_text
 │  ├─ translate.py         词典 + 统一 AI 接口 / 免费在线翻译
+│  ├─ catalog.py           模型清单：按 object_info 收集模型 / LoRA / CLIP / VAE 并按家族分类
 │  ├─ meta.py              从 PNG 读提示词（ComfyUI/NovelAI/A1111）
 │  ├─ tasks.py             卡片数据 + 批量引擎（翻译→提交→轮询→保存）
 │  ├─ progress.py          ComfyUI /ws 进度监听与事件解析（连不上就退化成没有步数，不影响出图）
@@ -209,30 +220,26 @@ FrameDeck/（仓库根目录）
 │     ├─ card_widget.py    任务卡
 │     ├─ dialogs.py        设置对话框（连接 / AI 接口 / 内置模板 / 输出）、文本查看
 │     ├─ ai_dialogs.py     「AI 写词」「AI 搭工作流」对话框
+│     ├─ catalog_dialog.py 「模型清单」对话框
 │     └─ main_window.py    主窗口
 ├─ tests/
 │  ├─ mock_comfy.py        假 ComfyUI（stdlib http.server，可单独跑）
-│  ├─ test_core.py         52 个单元/集成测试（客户端 / 探测 / 工作流 / 翻译 / 引擎 / 自动分档 / 进度事件 / 绿色目录）
-│  └─ test_ai.py           36 个：统一 AI 接口 / 写词 / 搭工作流 / 翻译只供查看 / 端到端（内置假 OpenAI + 假 ComfyUI）
+│  ├─ test_core.py         52 个单元/集成测试（客户端 / 探测 / 工作流 / 翻译 / 引擎 / 自动分档 / 进度事件 / 绿色目录 / 多窗口槽位）
+│  ├─ test_ai.py           36 个：统一 AI 接口 / 写词 / 搭工作流 / 翻译只供查看 / 端到端（内置假 OpenAI + 假 ComfyUI）
+│  └─ test_catalog.py      20 个：模型清单（收集 / 家族归类 / ANIMA 与 Animagine 分族 / 辅助权重与 VAE 过滤 / 搜索与筛选 / 文本清单）
 ├─ _smoke_gui.py           离屏 GUI 冒烟（截图到 docs/screenshots）
-├─ version_info.txt        exe 版本信息资源（打包用）
-├─ FrameDeck.spec          PyInstaller 打包配置
-├─ assets/                 应用图标（framedeck.ico / framedeck_256.png）
-├─ FrameDeck_Data/         运行时自动生成的数据目录（settings / drafts / results；不在仓库里）
-└─ docs/                   界面截图 docs/screenshots/、使用手册 docs/使用手册.md
+├─ FrameDeck_Data/         运行时自动生成的数据目录（settings / drafts / results）
+└─ docs/screenshots/       界面截图
 ```
 
 ## 测试
 
 ```bash
-# 在仓库根目录执行
-python -m unittest tests.test_core          # 52 个测试：客户端/探测/工作流/翻译/引擎/自动分档/进度事件/绿色目录（假 ComfyUI，不联网）
+cd comfyui
+python -m unittest tests.test_core          # 52 个测试：客户端/探测/工作流/翻译/引擎/自动分档/进度事件/绿色目录/多窗口（假 ComfyUI，不联网）
 python -m unittest tests.test_ai            # 36 个测试：统一 AI 接口/写词/搭工作流/译文只供查看/端到端（假 OpenAI，不联网、不花钱）
-python -m unittest tests.test_core tests.test_ai   # 一次跑全部 88 个
+python -m unittest tests.test_catalog       # 20 个测试：模型清单（只用构造的 object_info，不连 ComfyUI、不读磁盘）
 python main.py --selftest                   # 无界面自检（带 GUI 主流程，离屏）
-```
-
-```bash
 python _smoke_gui.py                         # 离屏走完整界面流程并截图（需要能听 8188 端口；被真 ComfyUI 占着就 FRAMEDECK_SMOKE_PORT=8189，并带 QT_QPA_FONTDIR=C:/Windows/Fonts 才有中文字体）
 python tests/mock_comfy.py 8188              # 想手动体验：先起假 ComfyUI，再开 FrameDeck
 ```
@@ -249,11 +256,3 @@ python tests/mock_comfy.py 8188              # 想手动体验：先起假 Comfy
 - 「显示进度」里的采样步数（`采样 x / y 步`）依赖 ComfyUI 的 WebSocket（`/ws`）推送和 `websocket-client` 包；连不上 ws、没装这个包、或你的 ComfyUI 版本不推 progress 时，进度页照样显示总进度、张数统计、阶段与每张卡的状态，只是没有 x/y 步数——不影响出图。
 - 从 1.2 起程序不往 C 盘用户目录（`%APPDATA%`）写数据；但若旧版本已经建过 `%APPDATA%\BatchDeck`，第一次启动时会把它搬进程序目录并删除（见「数据目录」）。 1.3 改名后，程序目录里旧的 `BatchDeck_Data` 同样会自动搬成 `FrameDeck_Data`。
 - 面向 Windows（打包 exe）；源码在 macOS/Linux 上理论上可跑但未验证。
-
-## 更新记录
-
-- **v1.5.1**（2026-12-30）：修正——新开的副窗口不再继承主窗口的任务台和模板；第一次打开副窗口只沿用主窗口的设置（AI 接口、输出目录、启动脚本等），任务台是空的、模板是内置默认，自己载入要跑的工作流。详见 [RELEASE_v1.5.1.md](RELEASE_v1.5.1.md)。
-- **v1.5.0**（2026-12-29）：多窗口——右上角「＋ 新窗口」开独立进程的副窗口（「副窗口 2/3…」），每个窗口有自己的任务台、模板与草稿（`drafts_N.json` / `settings_N.json`）；可同时把两套不同工作流的批次排进同一个 ComfyUI 队列；修正窗口标题重复。详见 [RELEASE_v1.5.0.md](RELEASE_v1.5.0.md)。
-- **v1.4.0**（2026-12-29）：每张任务卡可自定义输出宽×高（默认跟随模板），同一批里可混用不同分辨率；其余同 1.3.0。详见 [RELEASE_v1.4.0.md](RELEASE_v1.4.0.md)。
-- **v1.3.0**（2026-12-29）：改名 **画格 FrameDeck**（原名 BatchDeck）；新的应用图标与 exe 版本信息资源；窗口 / 任务栏图标；自动迁移旧数据目录。详见 [RELEASE_v1.3.0.md](RELEASE_v1.3.0.md) 与 [使用手册](docs/使用手册.md)。
-- **v1.2.x 及更早**：统一 AI 接口（翻译 / AI 写词 / AI 搭工作流）、进度页、自动分档、无元数据图片导入提示、绿色数据目录（v1.2.0）；每卡自定义尺寸自 v1.4.0 起。更早的版本记录见各版发布说明。
