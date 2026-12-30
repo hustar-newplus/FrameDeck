@@ -292,6 +292,42 @@ class TestTranslate(unittest.TestCase):
             out, info = self.t.translate_prompt("unknownwords", self.off)
             self.assertEqual(out, "unknownwords")
 
+    def test_long_sentence_is_chunked_not_skipped(self):
+        # 长句（>80 字符）以前会被 _translate_run 直接判死；现在应切块后逐块送去翻译
+        calls = []
+
+        def fake(run, st):
+            calls.append(run)
+            return "译文" + str(len(run))
+
+        long_run = ("her other big plush paw is stretched out straight toward the camera "
+                    "as if to shake hands with the viewer softly " * 2).strip()
+        self.assertGreater(len(long_run), Translator.MAX_CHUNK)
+        with mock.patch.object(Translator, "_engines", return_value=[("Fake", fake)]):
+            out, info = self.t.translate_prompt("masterpiece, " + long_run, self.off)
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertTrue(all(len(c) <= Translator.MAX_CHUNK for c in calls))
+        self.assertTrue(out.startswith("杰作, 译文"), out)
+        self.assertEqual(info["failed"], 0)
+        self.assertEqual(info["translated"], 2)      # masterpiece（词典）+ 长句（切块后由引擎译出）
+
+    def test_single_engine_error_does_not_kill_engine(self):
+        # 偶发一次异常只算这一段失败，不该把引擎冷却 90 秒连累后面的片段
+        state = {"n": 0}
+
+        def flaky(run, st):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise RuntimeError("temporary hiccup")
+            return "顺利译出"
+
+        with mock.patch.object(Translator, "_engines", return_value=[("Flaky", flaky)]):
+            out, info = self.t.translate_prompt("zxqv blorf, qqqq wwww", self.off)
+        self.assertIn("顺利译出", out)
+        self.assertEqual(info["translated"], 1)
+        self.assertEqual(info["failed"], 1)
+        self.assertFalse(self.t._cool("Flaky"))
+
     def test_disabled(self):
         out, info = self.t.translate_prompt("masterpiece", {"use_translation": False})
         self.assertEqual(out, "masterpiece")
@@ -876,6 +912,86 @@ class TestPrivacyDefaults(unittest.TestCase):
             self.assertTrue(tr["free_mymemory"])
             self.assertFalse(tr["free_google"])
             self.assertTrue(tr["free_youdao"])
+
+
+class TestImporters(unittest.TestCase):
+    """v1.8.0：CSV / TSV / JSON / JSONL 批量导入与投递文件夹。"""
+
+    def test_csv_header_aliases_quotes_and_validation(self):
+        from framedeck import importers
+        text = ('提示词,负面,张数,seed,宽,高\n'
+                '"a cat, sitting",lowres,2,123,,,\n'
+                '"a dog, ""golden"", rain",,1,,1024,768\n'
+                'a bird,,abc,,,\n'
+                'x,,1,,100,200\n'
+                ',no prompt,1,,,\n')
+        cards, errs = importers.parse_csv_text(text)
+        self.assertEqual(len(cards), 3)
+        self.assertEqual(cards[0]["prompt"], "a cat, sitting")
+        self.assertEqual(cards[0]["neg_mode"], "custom")
+        self.assertEqual(cards[0]["count"], 2)
+        self.assertEqual(cards[0]["seed_mode"], "fixed")
+        self.assertEqual(cards[0]["seed"], 123)
+        self.assertEqual(cards[0]["size_mode"], "template")
+        self.assertEqual(cards[1]["prompt"], 'a dog, "golden", rain')
+        self.assertEqual((cards[1]["width"], cards[1]["height"]), (1024, 768))
+        self.assertEqual(cards[1]["neg_mode"], "default")
+        self.assertEqual((cards[2]["width"], cards[2]["height"]), (96, 200))  # 向下取整到 8
+        self.assertEqual(len(errs), 2)
+        self.assertIn("第 4 行", errs[0]); self.assertIn("张数", errs[0])
+        self.assertIn("第 6 行", errs[1]); self.assertIn("提示词为空", errs[1])
+
+    def test_tsv_autodetect_and_no_header_positional(self):
+        from framedeck import importers
+        tsv = 'prompt\tcount\tnegative\n"hello, world"\t3\tblurry\n'
+        cards, errs = importers.parse_csv_text(tsv)
+        self.assertEqual(errs, [])
+        self.assertEqual(cards[0]["prompt"], "hello, world")
+        self.assertEqual(cards[0]["count"], 3)
+        self.assertEqual(cards[0]["negative"], "blurry")
+        cards, errs = importers.parse_csv_text("just a prompt\nsecond one,,2,7,512,512\n")
+        self.assertEqual(errs, [])
+        self.assertEqual(cards[0]["count"], 1)
+        self.assertEqual(cards[1]["count"], 2)
+        self.assertEqual((cards[1]["seed_mode"], cards[1]["seed"]), ("fixed", 7))
+        self.assertEqual((cards[1]["width"], cards[1]["height"]), (512, 512))
+
+    def test_bad_width_height_pairs_are_reported(self):
+        from framedeck import importers
+        cards, errs = importers.parse_csv_text("只有宽,,1,,1024,\n太低,,1,,32,32\n")
+        self.assertEqual(cards, [])
+        self.assertEqual(len(errs), 3)   # 只有宽 1 条 + 太低（宽、高各 1 条）
+        self.assertIn("一起填", errs[0]); self.assertIn("超出范围", errs[1])
+
+    def test_json_and_jsonl_tasks(self):
+        from framedeck import importers
+        cards, errs = importers.parse_json_tasks('[{"prompt":"p1","count":2,"seed":"42","width":"1536","height":"640","negative":"bad"},{"positive":"p2"}]')
+        self.assertEqual(errs, [])
+        self.assertEqual(cards[0]["neg_mode"], "custom")
+        self.assertEqual((cards[0]["width"], cards[0]["height"]), (1536, 640))
+        self.assertEqual(cards[1]["prompt"], "p2")
+        cards, errs = importers.parse_json_tasks('{"prompt":"a"}\n{"prompt":"b","bad":"x"\n', jsonl=True)
+        self.assertEqual(len(cards), 1); self.assertEqual(len(errs), 1)
+        cards, errs = importers.parse_json_tasks('{"cards":[{"prompt":"c1","count":3}]}')
+        self.assertEqual(cards[0]["count"], 3)
+
+    def test_inbox_scan_and_archive(self):
+        import os, time
+        from framedeck import importers
+        d = importers.inbox_dir(); d.mkdir(parents=True, exist_ok=True)
+        p = d / "job.jsonl"
+        p.write_text('{"prompt":"from inbox","count":2}\n', encoding="utf-8")
+        old = time.time() - 10
+        os.utime(p, (old, old))
+        items = importers.scan_inbox(min_age=1.0)
+        self.assertEqual(len(items), 1)
+        path, cards, errs = items[0]
+        self.assertEqual(cards[0]["prompt"], "from inbox")
+        self.assertEqual(errs, [])
+        done = importers.archive_inbox(path, ok=True)
+        self.assertEqual(done.parent.name, "done")
+        self.assertFalse(p.exists())
+        self.assertEqual(importers.scan_inbox(min_age=1.0), [])
 
 
 if __name__ == "__main__":

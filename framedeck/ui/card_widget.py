@@ -52,6 +52,7 @@ class CardWidget(QFrame):
     delete_requested = Signal(str)
     duplicate_requested = Signal(str)
     preview_requested = Signal(str)
+    translate_requested = Signal(str)      # 点了「翻译成中文」：由主窗口去翻并弹结果框
 
     def __init__(self, card: Card, index: int, parent=None):
         super().__init__(parent)
@@ -129,17 +130,21 @@ class CardWidget(QFrame):
         self.btn_copy_prompt.setToolTip("复制这张卡的正向提示词（只复制文本，不会改动卡片）")
         self.btn_copy_prompt.setCursor(Qt.PointingHandCursor)
         self.btn_copy_prompt.clicked.connect(self._copy_prompt)
-        body.addWidget(self.btn_copy_prompt, 0, Qt.AlignTop)
+        left_btns = QVBoxLayout()
+        left_btns.setSpacing(4)
+        left_btns.addWidget(self.btn_copy_prompt, 0, Qt.AlignTop)
+        # 手动翻译：点一下才翻，结果在弹窗里看（不自动翻，也不占卡片位置）
+        self.btn_translate = QPushButton("翻译成中文")
+        self.btn_translate.setObjectName("toolBtn")
+        self.btn_translate.setFixedSize(76, 24)
+        self.btn_translate.setToolTip("把这张卡的正向提示词翻成中文，在弹窗里查看。\n只用于核对，不会改动英文原文，也不会把中文提交给 ComfyUI。")
+        self.btn_translate.setCursor(Qt.PointingHandCursor)
+        self.btn_translate.clicked.connect(lambda: self.translate_requested.emit(self.card.id))
+        left_btns.addWidget(self.btn_translate, 0, Qt.AlignTop)
+        left_btns.addStretch(1)
+        body.addLayout(left_btns)
         body.addWidget(self.prompt_edit, 1)
         root.addLayout(body)
-
-        # 英文提示词的中文对照（只用于给用户看，不会提交给 ComfyUI）
-        self.zh_label = QLabel("")
-        self.zh_label.setObjectName("faint")
-        self.zh_label.setWordWrap(True)
-        self.zh_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.zh_label.hide()
-        root.addWidget(self.zh_label)
 
         # --- 负面
         neg_row = QHBoxLayout()
@@ -347,10 +352,9 @@ class CardWidget(QFrame):
         if self._loading:
             return
         self.card.prompt = self.prompt_edit.toPlainText()
-        self.card.prompt_zh = ""          # 原文改了，旧的中文对照作废
+        self.card.prompt_zh = ""          # 原文改了，之前翻好的对照作废（下次点「翻译成中文」重翻）
         if self.card.prompt.strip():
             self.card.extract_note = ""   # 已经手写了提示词，「没提取到」的标注就不用了
-        self.zh_label.hide()
         self.changed.emit()
 
     def _on_neg_mode(self, index: int) -> None:
@@ -453,13 +457,6 @@ class CardWidget(QFrame):
             self.mode_chip.setText("文生图" if card.mode != "import" else "图片导入")
         finally:
             self._loading = False
-
-        zh = (card.prompt_zh or "").strip()
-        if zh and zh != (card.prompt or "").strip():
-            self.zh_label.setText("中文对照（仅供查看，不会提交给 ComfyUI）：" + zh)
-            self.zh_label.show()
-        else:
-            self.zh_label.hide()
 
         state = card.status
         label = STATUS_LABEL.get(state, state)

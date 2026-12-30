@@ -14,7 +14,7 @@ from . import secrets
 APP_NAME = "FrameDeck"              # 英文名（1.3 起由 BatchDeck 改名）
 APP_TITLE = "画格"                 # 中文名
 APP_SUBTITLE = "出图任务台"
-VERSION = "1.7.1"
+VERSION = "1.8.1"
 DATA_DIR_NAME = "FrameDeck_Data"   # 绿色版数据目录：建在程序（exe）所在目录下
 # 多窗口：每个窗口占一个「槽位」。槽位 1 = 主窗口（settings.json / drafts.json）；
 # 槽位 n（2..8）= 副窗口，用各自的 settings_n.json / drafts_n.json，互不覆盖；首次打开只沿用主窗口的设置，不继承任务台/模板。

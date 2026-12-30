@@ -61,6 +61,89 @@ class TextViewDialog(QDialog):
         lay.addWidget(box)
 
 
+class TranslateDialog(QDialog):
+    """「翻译成中文」的结果弹窗：只读的中文译文框 + 英文原文 + 说明。
+
+    只在用户点卡片的「翻译成中文」按钮后出现；译文只用于核对，不会改动卡片、不会提交给 ComfyUI。
+    zh 为空时表示没有可用译文（例如只开了离线词典而这段提示词大多不在词典里），
+    这时会如实说明原因和怎么开启更强的翻译引擎，而不是把英文原文冒充成中文。
+    """
+
+    def __init__(self, prompt: str, zh: str, info: dict | None = None, parent=None):
+        super().__init__(parent)
+        info = info or {}
+        self._zh = (zh or "").strip()
+        self.setWindowTitle("中文翻译（仅供查看，不会提交给 ComfyUI）")
+        self.resize(640, 520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(8)
+
+        l1 = QLabel("英文原文（提交给 ComfyUI 的就是它，不会被改动）")
+        l1.setObjectName("muted")
+        lay.addWidget(l1)
+        orig = QPlainTextEdit(prompt or "")
+        orig.setReadOnly(True)
+        orig.setFixedHeight(92)
+        lay.addWidget(orig)
+
+        l2 = QLabel("中文翻译")
+        l2.setObjectName("muted")
+        lay.addWidget(l2)
+        self.edit_zh = QPlainTextEdit()
+        self.edit_zh.setReadOnly(True)
+        self.edit_zh.setObjectName("translationBox")
+        if self._zh:
+            self.edit_zh.setPlainText(self._zh)
+        else:
+            self.edit_zh.setPlaceholderText("这段提示词没有能显示的中文译文。")
+        lay.addWidget(self.edit_zh, 1)
+
+        engine = str(info.get("engine") or "")
+        translated = int(info.get("translated") or 0)
+        failed = int(info.get("failed") or 0)
+        if self._zh:
+            parts = [f"引擎：{engine or '—'}", f"已译成中文：{translated} 段"]
+            if failed:
+                parts.append(f"未能翻译：{failed} 段（仍保留英文）")
+                if info.get("timeout"):
+                    parts.append("整体超过 45 秒已停止，可再点一次继续翻剩余部分")
+                elif "MyMemory" in engine or "有道" in engine or "Google" in engine:
+                    parts.append("常见原因：免费在线引擎限流/当日额度用尽，或某段译文内容不合格；"
+                                 "可在「设置 → AI 接口 → 翻译」改勾更稳的 AI 接口再来")
+            note = " · ".join(parts) + "。译文只用于核对，不会改动原文、不会提交给 ComfyUI。"
+        elif engine == "关闭":
+            note = "「翻译」功能当前是关闭的。请到「设置 → AI 接口 → 翻译」勾选翻译开关后再试。"
+        else:
+            note = ("没有可显示的中文译文：默认只用离线词典（约 230 个常用 tag），这段提示词里的片段大多不在词典中；"
+                    "当前也没有启用其它翻译引擎。\n"
+                    "想看中文译文：到「设置 → AI 接口 → 翻译」勾选「保险开关：允许用上面的 AI 接口来翻译」（用你配置的 AI 接口），"
+                    "或勾选下面的免费在线引擎（会联网）；保存后再点「翻译成中文」。")
+        self.note = QLabel(note)
+        self.note.setObjectName("muted")
+        self.note.setWordWrap(True)
+        self.note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(self.note)
+
+        row = QHBoxLayout()
+        self.btn_copy = QPushButton("复制译文")
+        self.btn_copy.setObjectName("ghost")
+        self.btn_copy.setEnabled(bool(self._zh))
+        self.btn_copy.clicked.connect(self._copy)
+        row.addWidget(self.btn_copy)
+        row.addStretch(1)
+        btn_close = QPushButton("关闭")
+        btn_close.clicked.connect(self.accept)
+        row.addWidget(btn_close)
+        lay.addLayout(row)
+
+    def _copy(self) -> None:
+        if not self._zh:
+            return
+        QApplication.clipboard().setText(self._zh)
+        self.btn_copy.setText("已复制 ✓")
+
+
 class SettingsDialog(QDialog):
     def __init__(self, settings: dict, choices: dict | None = None, parent=None, start_tab: int = 0):
         super().__init__(parent)
@@ -258,8 +341,9 @@ class SettingsDialog(QDialog):
         lab2 = QLabel("提示词中文对照（英文 → 中文，只给你看）")
         lab2.setObjectName("h2")
         lay.addWidget(lab2)
-        self.chk_translate = QCheckBox("出图时把英文提示词翻成中文，显示在卡片上方便我查看（默认只用离线词典，不联网）")
+        self.chk_translate = QCheckBox("允许把英文提示词翻成中文给我核对（默认只用离线词典，不联网；点卡片上的「翻译成中文」才会翻）")
         self.chk_translate.setChecked(bool(tr.get("use_translation", True)))
+        self.chk_translate.setToolTip("不会自动翻译、也不会改动或提交你的英文原文。\n在卡片上点「翻译成中文」按钮后，译文会在弹窗里显示，仅供出图前核对；\n默认只用离线词典（约 230 个常用 tag），覆盖不到的片段需由你开启在线引擎或 AI 接口翻译。")
         lay.addWidget(self.chk_translate)
         self.chk_api_translate = QCheckBox("保险开关：允许用上面的 AI 接口来翻译（会消耗 API 额度；不勾选就只用离线词典 + 你勾选的在线引擎）")
         self.chk_api_translate.setChecked(bool(tr.get("api_translate", False)))
@@ -283,7 +367,7 @@ class SettingsDialog(QDialog):
         row.addWidget(self.chk_yd)
         row.addStretch(1)
         lay.addLayout(row)
-        lay.addWidget(self._muted("译文只用于界面显示，发给 ComfyUI 的始终是你写的英文原文。默认只用离线词典（约 230 个常用 tag），不联网、不调用任何接口；上面三个免费在线引擎默认关闭，只有你亲手勾选才会联网；勾了保险开关才会调用 AI 接口（优先 AI 接口，失败再按顺序用你勾选的在线引擎兜底）；全部失败就不显示译文，不影响出图。"))
+        lay.addWidget(self._muted("译文只用于界面显示，发给 ComfyUI 的始终是你写的英文原文。想核对时点卡片上的「翻译成中文」，译好在弹窗里看；它不会自动翻译，也不会改动你的提示词。默认只用离线词典（约 230 个常用 tag），词典覆盖不到的片段：只有你亲手勾选了上面的免费在线引擎、或勾了保险开关，才会联网调用；全部失败就不显示译文，不影响出图。点「开始生成」时若某张卡还没有译文，提交前仍会自动补翻一次。"))
         lay.addStretch(1)
         self.cmb_preset.currentIndexChanged.connect(self._on_preset_changed)
         return w

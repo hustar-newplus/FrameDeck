@@ -108,6 +108,7 @@ class Translator:
         self._dead: dict[str, float] = {}   # 引擎冷却：name -> 解禁时间
         self._cache_loaded = False
         self._cache_dirty = 0
+        self._fails: dict[str, int] = {}    # 引擎连续异常次数（一次异常不立刻判死，避免误伤）
         self._session = requests.Session()
         self._session.trust_env = False
         self.last_engine = ""
@@ -271,8 +272,47 @@ class Translator:
             lst.append(("有道", self._eng_youdao))
         return [(n, f) for n, f in lst if not self._cool(n)]
 
+    MAX_CHUNK = 180      # 单次请求最多这么多字符；更长的整句按词边界切块，避免整段被拒
+    MAX_RUN = 1200       # 单个片段超过这个长度直接放弃（提示词里基本不会出现）
+
+    def _split_chunks(self, run: str) -> list[str]:
+        """把长片段按词边界切成不超过 MAX_CHUNK 字符的小块（超长单词硬切）。"""
+        if len(run) <= self.MAX_CHUNK:
+            return [run]
+        chunks: list[str] = []
+        cur = ""
+        for w in run.split(" "):
+            cand = (cur + " " + w).strip()
+            if len(cand) > self.MAX_CHUNK and cur:
+                chunks.append(cur)
+                cur = w
+            else:
+                cur = cand
+        if cur:
+            chunks.append(cur)
+        out: list[str] = []
+        for c in chunks:
+            while len(c) > self.MAX_CHUNK * 2:
+                out.append(c[: self.MAX_CHUNK])
+                c = c[self.MAX_CHUNK:]
+            out.append(c)
+        return out
+
     def _translate_run(self, run: str, st: dict) -> str | None:
-        """译一个英文片段；返回译文或 None（翻不出）。"""
+        """译一个英文片段；返回译文或 None（翻不出）。长句先切块再逐块翻译，全部成功才返回。"""
+        chunks = self._split_chunks(run)
+        if len(chunks) == 1:
+            return self._translate_one(run, st)
+        parts: list[str] = []
+        for c in chunks:
+            got = self._translate_one(c, st)
+            if not got:
+                return None
+            parts.append(got)
+        return " ".join(parts)
+
+    def _translate_one(self, run: str, st: dict) -> str | None:
+        """译一个不超过 MAX_CHUNK 左右的片段；返回译文或 None（翻不出）。"""
         key = self._norm(run)
         with self._lock:
             self._load_cache()
@@ -280,31 +320,42 @@ class Translator:
                 return self._cache[key]
             if key in self._bad:
                 return None
-        if len(run) > 80 or not re.search(r"[A-Za-z]", run):
+        if len(run) > self.MAX_CHUNK * 2 or not re.search(r"[A-Za-z]", run):
             return None
+        got_reply = False       # 是否有引擎真的回了话（只是内容不合格）；网络/限流异常不算
         for name, fn in self._engines(st):
             try:
                 out = fn(run, st)
-                out = re.sub(r"[。．]+$", "", out).strip()
-                if out and out.lower() != run.strip().lower() and re.search(r"[\u4e00-\u9fff]", out):
-                    self.last_engine = name
-                    with self._lock:
-                        self._cache[key] = out
-                        self._cache_dirty += 1
-                    return out
-                raise TranslationUnavailable("结果无效")
             except Exception:
-                # 这个引擎不行：记冷却，试下一个
-                self._mark_dead(name, 120.0)
+                # 这个引擎这次没成功。偶尔一次异常（某段内容怪、网络抖动）不立刻判死；
+                # 连续 2 次失败才冷却 90 秒，然后试下一个引擎。
+                with self._lock:
+                    n = self._fails.get(name, 0) + 1
+                    self._fails[name] = n
+                if n >= 2:
+                    self._mark_dead(name, 90.0)
                 continue
-        with self._lock:
-            self._bad.add(key)
+            with self._lock:
+                self._fails[name] = 0
+            out = re.sub(r"[。．]+$", "", str(out or "")).strip()
+            got_reply = True
+            if out and out.lower() != run.strip().lower() and re.search(r"[\u4e00-\u9fff]", out):
+                self.last_engine = name
+                with self._lock:
+                    self._cache[key] = out
+                    self._cache_dirty += 1
+                return out
+            # 结果无效（空、原样返回、没有中文）：试下一个引擎，不把引擎记死
+        if got_reply:
+            # 引擎确实回了话但内容不能用：这个片段本次会话不再反复问它
+            with self._lock:
+                self._bad.add(key)
         return None
 
     # ---------------------------------------------------------------- 主入口
     def translate_prompt(self, text: str, settings: dict, progress=None) -> tuple[str, dict]:
         """保留结构的翻译。返回 (译文, info)。info: engine / ok / translated / failed。"""
-        info = {"engine": "", "ok": False, "translated": 0, "failed": 0}
+        info = {"engine": "", "ok": False, "translated": 0, "failed": 0, "timeout": False}
         if not text or not text.strip():
             return text, info
         st = settings or {}
@@ -333,7 +384,8 @@ class Translator:
         engines_used: set[str] = set()
         # 从后往前替换，位置不会乱
         for start, end, run in reversed(pieces):
-            if time.time() - started > 25:      # 整体超时：剩下的保持英文
+            if time.time() - started > 45:      # 整体超时：剩下的保持英文
+                info["timeout"] = True
                 failed += 1
                 continue
             zh, full = self._dict_lookup(run)

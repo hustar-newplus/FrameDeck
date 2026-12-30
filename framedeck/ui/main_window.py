@@ -44,9 +44,11 @@ from .. import ai as ai_core
 from .. import catalog as catalog_core
 from .. import comfy_client as cc
 from .. import config
+from .. import importers
 from .. import meta
 from .. import progress as progress_core
 from .. import workflow as wf
+from ..translate import get_translator
 from ..tasks import (
     STATUS_CANCELED,
     STATUS_DONE,
@@ -63,7 +65,7 @@ from . import theme
 from .ai_dialogs import AIPromptDialog, AIWorkflowDialog
 from .card_widget import CardWidget
 from .catalog_dialog import ModelCatalogDialog
-from .dialogs import SettingsDialog, TextViewDialog
+from .dialogs import SettingsDialog, TextViewDialog, TranslateDialog
 from .widgets import DropArea, ScaledImage, repolish
 
 PREVIEW_PLACEHOLDER = "生成的图会出现在这里\n出图后可以 ◀ ▶ 翻看，或用右上角「A/B 对比」两两对照"
@@ -97,6 +99,9 @@ def _summary_text(api: dict, info: wf.WorkflowInfo) -> str:
 
 
 class MainWindow(QMainWindow):
+    # 点「翻译成中文」后在后台线程翻译，翻完通过这个信号把结果送回界面线程弹窗
+    _tr_ready_sig = Signal(str, str, str, object)      # card_id, 原文, 译文, info
+
     def __init__(self):
         super().__init__()
         self._slot = config.get_slot()
@@ -157,6 +162,15 @@ class MainWindow(QMainWindow):
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.timeout.connect(self._save_drafts)
+        # ---- 手动翻译：只有用户点了卡片上的「翻译成中文」才翻，结果在弹窗里看（不自动翻、不改原文）
+        self._tr_inflight: set[str] = set()      # 正在后台翻译的卡
+        self._tr_ready_sig.connect(self._on_tr_ready)
+        # ---- 投递文件夹：inbox 里的 .json / .jsonl 自动读成任务卡（只由主窗口轮询，避免副窗口重复导入）
+        self._inbox_busy = False
+        self._inbox_timer = QTimer(self)
+        self._inbox_timer.setInterval(1600)
+        self._inbox_timer.timeout.connect(self._poll_inbox)
+        self._inbox_timer.start()
 
         self._build_ui()
         self._restore_drafts()
@@ -293,7 +307,7 @@ class MainWindow(QMainWindow):
             "每行一个提示词，一行 = 一张卡，例如：\n"
             "a cute cat sitting on a windowsill, sunlit\n"
             "a girl with umbrella on a rainy neon street\n"
-            "英文提示词会翻成中文对照给你看（只显示，不改动原文）"
+            "英文提示词可以点卡片上的「翻译成中文」查看译文（只显示，不改动原文）"
         )
         self.input_edit.setFixedHeight(96)
         lt.addWidget(self.input_edit)
@@ -385,9 +399,19 @@ class MainWindow(QMainWindow):
         self.btn_clear_cards = QPushButton("清空任务台")
         self.btn_clear_cards.setObjectName("dangerGhost")
         self.btn_clear_cards.clicked.connect(self._clear_cards)
+        self.btn_import_table = QPushButton("导入表格 / JSON…")
+        self.btn_import_table.setObjectName("ghost")
+        self.btn_import_table.setToolTip(
+            "批量导入任务卡：\n"
+            "· CSV / TSV：一行一张卡，列为 提示词, 负面, 张数, seed, 宽, 高（中英文表头都认，顺序随意；没表头按此顺序）\n"
+            "· JSON / JSONL：对象数组或每行一个对象，键同上（prompt / negative / count / seed / width / height）\n"
+            "另外：把 .json / .jsonl 丢进 FrameDeck_Data\\inbox\\，程序也会自动读成卡片。"
+        )
+        self.btn_import_table.clicked.connect(self._choose_table_file)
         r_cards.addWidget(h_cards)
         r_cards.addWidget(self.lbl_cards_count)
         r_cards.addStretch(1)
+        r_cards.addWidget(self.btn_import_table)
         r_cards.addWidget(self.btn_clear_cards)
         left.addLayout(r_cards)
 
@@ -902,6 +926,59 @@ class MainWindow(QMainWindow):
         self.btn_mode_txt.setChecked(index == 0)
         self.btn_mode_img.setChecked(index == 1)
 
+    # ============================================================ 手动翻译（翻译成中文 → 弹窗看译文）
+    def _on_translate_requested(self, card_id: str) -> None:
+        """用户点了某张卡上的「翻译成中文」：后台线程翻译，结果用弹窗显示。"""
+        card = next((c for c in self.cards if c.id == card_id), None)
+        if card is None:
+            return
+        src = (card.prompt or "").strip()
+        if not src:
+            QMessageBox.information(self, "没有可翻译的内容", "这张卡的正向提示词是空的。先写一条英文提示词，再点「翻译成中文」。")
+            return
+        if not any("a" <= ch.lower() <= "z" for ch in src):
+            QMessageBox.information(self, "不需要翻译", "这张卡的提示词里没有英文，看起来已经是中文了。")
+            return
+        if card_id in self._tr_inflight:
+            self._say("这张卡正在翻译，稍等一下…", 4000)
+            return
+        try:
+            tcfg = dict(ai_core.translator_cfg(self.settings))
+        except Exception:  # noqa: BLE001
+            tcfg = {}
+        self._tr_inflight.add(card_id)
+        self._say("正在翻译这张卡的提示词…（译文只供查看，不会改动原文）", 8000)
+        threading.Thread(target=self._tr_worker, args=(card_id, src, tcfg), name="zh-manual", daemon=True).start()
+
+    def _tr_worker(self, card_id: str, src: str, tcfg: dict) -> None:
+        try:
+            zh, info = get_translator().translate_prompt(src, tcfg)
+        except Exception:  # noqa: BLE001
+            zh, info = "", {"engine": "", "ok": False, "translated": 0, "failed": 1}
+        try:
+            self._tr_ready_sig.emit(card_id, src, zh or "", dict(info or {}))
+        except RuntimeError:  # 窗口已经销毁
+            pass
+
+    def _on_tr_ready(self, card_id: str, src: str, zh: str, info: dict) -> None:
+        self._tr_inflight.discard(card_id)
+        card = next((c for c in self.cards if c.id == card_id), None)
+        if card is None:
+            return
+        if (card.prompt or "").strip() != src:
+            QMessageBox.information(self, "提示词已改动", "翻译回来时这张卡的提示词已经改过了，这次译文作废。请再点一次「翻译成中文」。")
+            return
+        zh = (zh or "").strip()
+        usable = zh if (zh and zh != src) else ""
+        task_failed = int(info.get("failed") or 0)
+        # 只接受确实含中文的译文；纯英文/混合但完全没中文的不显示
+        if usable and not any("\u4e00" <= ch <= "\u9fff" for ch in usable):
+            usable = ""
+        card.prompt_zh = usable
+        self._say("翻译完成。" if usable else "没有可显示的中文译文。", 5000)
+        dlg = TranslateDialog(src, usable, info, self)
+        dlg.exec()
+
     # ============================================================ 卡片管理
     def _add_card(self, card: Card) -> None:
         self.cards.append(card)
@@ -913,6 +990,7 @@ class MainWindow(QMainWindow):
         w.delete_requested.connect(self._delete_card)
         w.duplicate_requested.connect(self._duplicate_card)
         w.preview_requested.connect(self._preview_path)
+        w.translate_requested.connect(self._on_translate_requested)
         self.cards_layout.addWidget(w)
         self.card_widgets[card.id] = w
         if self._running:
@@ -946,6 +1024,7 @@ class MainWindow(QMainWindow):
             w.setParent(None)
             w.deleteLater()
         self.cards = [c for c in self.cards if c.id != card_id]
+        self._tr_inflight.discard(card_id)
         self._reindex_cards()
         self._after_cards_changed()
         self._schedule_save()
@@ -995,6 +1074,98 @@ class MainWindow(QMainWindow):
         self.input_edit.clear()
         self._say(f"已添加 {len(lines)} 张卡，共 {len(lines) * per} 张图；点右下角「开始生成」")
         self._schedule_save()
+
+    # ============================================================ 表格 / JSON / JSONL 批量导入
+    def _import_cards_from_text(self, text: str, name: str = "") -> tuple[int, list[str]]:
+        """解析文本并添加到任务台。返回 (添加了几张, 错误列表)；按文件名后缀选解析器。"""
+        lower = (name or "").lower()
+        if lower.endswith(".json") or lower.endswith(".jsonl"):
+            rows, errs = importers.parse_json_tasks(text, jsonl=lower.endswith(".jsonl"))
+        else:
+            rows, errs = importers.parse_csv_text(text)
+        added = 0
+        for d in rows:
+            try:
+                self._add_card(Card.from_dict(d))
+                added += 1
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"内部错误：{e}")
+        return added, errs
+
+    def _choose_table_file(self) -> None:
+        if self._running:
+            return
+        start = str(Path.home())
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "导入 CSV / TSV / JSON / JSONL 任务", start,
+            "任务表格 (*.csv *.tsv *.txt *.json *.jsonl);;所有文件 (*)",
+        )
+        if not paths:
+            return
+        added_total, errors = 0, []
+        for p in paths:
+            try:
+                text = Path(p).read_text(encoding="utf-8-sig", errors="replace")
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{Path(p).name}：读取失败（{e}）")
+                continue
+            n, errs = self._import_cards_from_text(text, Path(p).name)
+            added_total += n
+            errors.extend(f"{Path(p).name} {e}" for e in errs)
+        self._schedule_save()
+        if added_total:
+            self._say(f"已从文件导入 {added_total} 张卡。", 10000)
+        if errors:
+            shown = "\n".join(errors[:20])
+            more = f"\n……还有 {len(errors) - 20} 条，未列出。" if len(errors) > 20 else ""
+            QMessageBox.warning(self, "部分内容没有导入" if added_total else "没有导入任何卡片",
+                                f"已添加 {added_total} 张卡；下面这些行 / 项被跳过了：\n\n{shown}{more}")
+        elif not added_total:
+            QMessageBox.information(self, "没有可导入的内容", "文件里没有找到任务。\nCSV / TSV 一行一张卡，第一列是提示词；JSON 见按钮悬停说明。")
+        else:
+            QMessageBox.information(self, "导入完成", f"已添加 {added_total} 张卡到任务台。\n可以检查 / 修改后再点「开始生成」。")
+
+    def _poll_inbox(self) -> None:
+        """轮询投递文件夹 FrameDeck_Data/inbox/：新出现的 .json / .jsonl 自动读成卡片，然后归档。"""
+        if self._running or self._restoring or self._inbox_busy:
+            return
+        try:
+            if config.get_slot() != 1:      # 只让主窗口负责投递文件夹
+                return
+        except Exception:  # noqa: BLE001
+            return
+        self._inbox_busy = True
+        try:
+            items = importers.scan_inbox(min_age=1.2)
+            if not items:
+                return
+            added_total, notes = 0, []
+            for path, rows, errs in items:
+                n = 0
+                for d in rows:
+                    try:
+                        self._add_card(Card.from_dict(d))
+                        n += 1
+                    except Exception as e:  # noqa: BLE001
+                        errs.append(str(e))
+                added_total += n
+                ok = bool(n > 0) and not errs
+                try:
+                    importers.archive_inbox(path, ok=ok)
+                except Exception:  # noqa: BLE001
+                    pass
+                if errs:
+                    notes.append(f"{path.name}：{errs[0]}")
+            if added_total:
+                self._schedule_save()
+                msg = f"投递文件夹：已自动导入 {added_total} 张卡"
+                if notes:
+                    msg += f"（{len(notes)} 个文件有跳过项，已归到 inbox\\failed）"
+                self._say(msg, 12000)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self._inbox_busy = False
 
     def _restore_drafts(self) -> None:
         try:
@@ -1610,7 +1781,7 @@ class MainWindow(QMainWindow):
         self.btn_stop.setText("■ 停止")
         for w in (self.neg_global, self.spin_perline, self.btn_add, self.btn_clear_input, self.btn_mode_txt, self.btn_mode_img,
                   self.btn_clear_cards, self.btn_load_wf, self.btn_reset_wf, self.btn_builtin_wf, self.btn_settings, self.btn_launch,
-                  self.input_edit, self.btn_ai_prompt, self.btn_ai_wf):
+                  self.input_edit, self.btn_ai_prompt, self.btn_ai_wf, self.btn_import_table):
             w.setEnabled(not running)
         self.drop.setEnabled(not running)
         self._update_start_btn()
