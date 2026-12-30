@@ -1,13 +1,13 @@
 # 画格 FrameDeck · 出图任务台
 
 > ### ⬇️ 下载
-> **[点这里下载最新版 FrameDeck.exe](https://github.com/hustar-newplus/FrameDeck/releases/latest)** · 约 50.7 MB · Windows 10 / 11 64 位 · 单文件免安装　｜　GitHub 上的 Release 目前是 v1.7.1；源码已更新到 **v1.8.1**（见 [RELEASE_v1.8.1.md](RELEASE_v1.8.1.md)，待发布）
+> **[点这里下载最新版 FrameDeck.exe](https://github.com/hustar-newplus/FrameDeck/releases/latest)** · 约 50.7 MB · Windows 10 / 11 64 位 · 单文件免安装　｜　GitHub 上的 Release 目前是 **v1.8.1**（见 [RELEASE_v1.8.1.md](RELEASE_v1.8.1.md)），源码与 Release 同步
 >
-> 全部版本与更新说明在 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases)；本版直达：[v1.7.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.1)。旧版：[v1.7.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.0) · [v1.5.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.5.1) · [v1.3.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.3.0)。下载后先核对 SHA256（见发布说明）。
+> 全部版本与更新说明在 [Releases 页面](https://github.com/hustar-newplus/FrameDeck/releases)；本版直达：[v1.8.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.8.1)。旧版：[v1.7.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.1) · [v1.7.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.7.0) · [v1.5.1](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.5.1) · [v1.3.0](https://github.com/hustar-newplus/FrameDeck/releases/tag/v1.3.0)。下载后先核对 SHA256（见发布说明）。
 
 一个给 ComfyUI 用的**不写 JSON 的批量出图台**：左边把提示词一行行贴进去 → 变成一张张任务卡 → 点「开始生成」→ 右边实时看结果，还能 A/B 对比、从生成图里读回提示词。
 
-从 1.1 起内置了一个**统一的 AI 接口**（OpenAI 兼容）：不会写提示词让它写（「✨ AI 写词」），不会搭 LoRA / 高清修复工作流让它搭（「✨ AI 搭工作流」）；另外可以把你写的英文提示词翻成中文显示在卡片上，方便查看——三个功能共用「设置 → AI 接口」里的一套地址 / Key / 模型，填一次就行。
+从 1.1 起内置了一个**统一的 AI 接口**（OpenAI 兼容）：不会写提示词让它写（「✨ AI 写词」），不会搭 LoRA / 高清修复工作流让它搭（「✨ AI 搭工作流」）；另外可以把卡片上的英文提示词一键翻成中文、在弹窗里对照查看（只显示，不改原文、不提交）——三个功能共用「设置 → AI 接口」里的一套地址 / Key / 模型，填一次就行。
 
 > 翻译是**给你看**的：英文原文不动，点卡片上的「翻译成中文」后译文在**弹窗**里显示；发给 ComfyUI 的永远是你写的英文原文，不会被替换成中文（CLIP 只认英文 tag，中文发过去只会把画面弄坏）。**默认只用离线词典，不联网**；勾了保险开关才走统一 AI 接口；三个免费在线引擎默认全关，勾了才会联网。
 
@@ -300,11 +300,11 @@ comfyui/
 
 ```bash
 cd comfyui
-python -m unittest tests.test_core          # 55 个测试：客户端/探测/工作流/翻译/引擎/自动分档/进度事件/绿色目录/多窗口/隐私默认值（假 ComfyUI，不联网）
+python -m unittest tests.test_core          # 62 个测试：客户端/探测/工作流/翻译（长句切块、引擎容错）/引擎/自动分档/进度事件/绿色目录/多窗口/隐私默认值/批量导入（CSV、TSV、JSON、JSONL、inbox）（假 ComfyUI，不联网）
 python -m unittest tests.test_ai            # 48 个测试：统一 AI 接口/写词/搭工作流/译文只供查看/端到端（假 OpenAI，不联网、不花钱）
 python -m unittest tests.test_catalog       # 20 个测试：模型清单（只用构造的 object_info，不连 ComfyUI、不读磁盘）
 python -m unittest tests.test_privacy       # 11 个测试：DPAPI 加密存取 / 旧明文迁移 / 草稿不含 Key / https 守卫 / 不跟随重定向 / 脱敏
-# 合计 134 个测试，全部不联网、不花钱
+# 合计 141 个测试，全部不联网、不花钱
 python main.py --selftest                   # 无界面自检（带 GUI 主流程，离屏）
 python _smoke_gui.py                         # 离屏走完整界面流程并截图（需要能听 8188 端口；被真 ComfyUI 占着就 FRAMEDECK_SMOKE_PORT=8189，并带 QT_QPA_FONTDIR=C:/Windows/Fonts 才有中文字体）
 python tests/mock_comfy.py 8188              # 想手动体验：先起假 ComfyUI，再开 FrameDeck
@@ -314,7 +314,8 @@ python tests/mock_comfy.py 8188              # 想手动体验：先起假 Comfy
 
 ## 版本说明与发布节奏
 
-- 已发 GitHub Release / tag 的版本：**v1.3.0、v1.5.1、v1.7.0、v1.7.1**；v1.7.2、v1.8.0、v1.8.1 为本地版本，尚未在 GitHub 发布 Release / tag（发版时再补）。
+- 已发 GitHub Release / tag 的版本：**v1.3.0、v1.5.1、v1.7.0、v1.7.1、v1.8.1**。当前最新 Release 是 **v1.8.1**（2026-12-30 发布，含 v1.8.0 的手动翻译/批量导入、v1.7.2 的出图前对照思路整理与 v1.8.1 的在线翻译漏段修复）。
+- **v1.7.2、v1.8.0** 是 v1.8.1 之前的两次本地迭代，没有单独发 Release 或 tag；v1.7.2 的「停笔自动显示中文对照」在 v1.8.0 已改为「翻译成中文」按钮 + 译文弹窗，其发布说明仅作历史记录保留。
 - **v1.4.0、v1.5.0、v1.6.0** 是两三天快速迭代里的中间版本，只有仓库里的发布说明（`RELEASE_v1.4.0.md` / `RELEASE_v1.5.0.md` / `RELEASE_v1.6.0.md`），**没有单独发 Release 或 tag**；它们的内容分别包含在后来的 v1.4.0（当前版已有）与 v1.5.1 / v1.7.x 里。
 - 之后会放慢节奏、攒够一批改动再发版；版本号与 `RELEASE_v*.md`、Release 页、`--version` 输出保持一致。
 
@@ -328,7 +329,7 @@ python tests/mock_comfy.py 8188              # 想手动体验：先起假 Comfy
 ## 反馈、参与和复现
 
 - 遇到问题请到 [Issues](https://github.com/hustar-newplus/FrameDeck/issues) 反馈；点「新建 Issue」时会看到一个表单，请尽量填上 **Windows 版本、显卡 / 显存、ComfyUI 版本、是否低显存启动、复现步骤与截图**（见 `.github/ISSUE_TEMPLATE/`）。
-- **任何人都可以复现测试**：`.github/workflows/tests.yml` 会在 GitHub Actions 的 `windows-latest` 上安装依赖、跑全部 134 个单元 / 集成测试（全部使用内置假 ComfyUI / 假 AI 接口，不联网、不花钱）以及 `python main.py --selftest`。你也可以在本地 `Actions` 标签页看到每次提交的结果。
+- **任何人都可以复现测试**：`.github/workflows/tests.yml` 会在 GitHub Actions 的 `windows-latest` 上安装依赖、跑全部 141 个单元 / 集成测试（全部使用内置假 ComfyUI / 假 AI 接口，不联网、不花钱）以及 `python main.py --selftest`。你也可以在本地 `Actions` 标签页看到每次提交的结果。
 - 只有作者自测过（这台 8 GB 显存笔记本 + ComfyUI 0.43.0 + Ollama qwen3:8b）；**欢迎在不同显卡 / ComfyUI 版本上试跑并报告结果**——独立复现和踩坑记录是对这个项目最有帮助的东西。
 
 ## 已知限制 / 说明
